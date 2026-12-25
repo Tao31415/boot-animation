@@ -1,4 +1,27 @@
-#app { display: flex; flex-direction: column; height: 100vh; }
+/* 返回笔记主页的轻量导航条（零 JS、零外部资源） */
+.pj-nav {
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  background: #0a0e14;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+
+.pj-nav a {
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.pj-nav a:hover,
+.pj-nav a:focus-visible { text-decoration: underline; }
+
+.pj-nav span { color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#app { display: flex; flex-direction: column; height: calc(100vh - 28px); }
 
 #topbar {
   flex: 0 0 auto;
