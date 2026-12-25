@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Linux 0.11 启动过程动画 · 加电 → Hello, world</title>
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="stylesheet" href="css/panels.css">
+</head>
+<body>
+<div id="app">
+  <div id="topbar">
+    <div id="controls"></div>
+    <div id="regs"></div>
+  </div>
+  <div id="main">
+    <div id="left">
+      <div id="code-tabs" class="tabbar"></div>
+      <div id="code" class="view"></div>
+      <div id="note" class="detail"></div>
+    </div>
+    <div id="right">
+      <div id="view-tabs" class="tabbar"></div>
+      <div id="view" class="view"></div>
+      <div id="legend" class="detail"></div>
+    </div>
+  </div>
+</div>
+<script src="js/data/facts.js"></script>
+<script src="js/data/sources.js"></script>
+<script src="js/data/phases.js"></script>
+<script src="js/merge.js"></script>
+<script src="js/steps/00-mbr.js"></script>
+<script src="js/steps/10-shoelace.js"></script>
+<script src="js/steps/20-bootsect.js"></script>
+<script src="js/steps/30-setup.js"></script>
+<script src="js/steps/40-head.js"></script>
+<script src="js/steps/50-main.js"></script>
+<script src="js/steps/60-sched.js"></script>
+<script src="js/steps/70-execve.js"></script>
+<script src="js/steps/80-shell.js"></script>
+<script src="js/steps/90-hello.js"></script>
+<script src="js/data/registers.js"></script>
+<script src="js/ui-tabs.js"></script>
+<script src="js/ui-code.js"></script>
+<script src="js/ui-topbar.js"></script>
+<script src="js/ui-mem.js"></script>
+<script src="js/ui-vmem.js"></script>
+<script src="js/ui-disk.js"></script>
+<script src="js/ui-vga.js"></script>
+<script src="js/player.js"></script>
+<script src="js/verify.js"></script>
+</body>
+</html>

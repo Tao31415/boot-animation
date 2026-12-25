@@ -1,0 +1,19 @@
+// 顶栏的寄存器 chip 集合与取名规则（spec:ui §3.2）。渲染顺序 = 这里的顺序。
+
+(function () {
+  'use strict';
+  var L011 = window.L011 = window.L011 || {};
+
+  // 实模式：16 位名，值渲染 4 位 hex
+  L011.REAL_REGS = ['CS', 'IP', 'DS', 'ES', 'SS', 'SP', 'AX', 'BX', 'CX', 'DX', 'SI', 'DI'];
+  // 保护模式（含开分页）：32 位名，值渲染 8 位 hex
+  L011.PROT_REGS = ['CS', 'EIP', 'DS', 'ES', 'FS', 'GS', 'SS', 'ESP',
+                    'EAX', 'EBX', 'ECX', 'EDX', 'ESI', 'EDI', 'EFLAGS', 'CR0', 'CR3'];
+
+  // 切到保护模式的那一帧只写了 IP/SP/AX 时，EIP/ESP/EAX 也算同一个寄存器的低 16 位，
+  // 不该在 chip 上显示成"未知"。帧表因此只需要按当前 mode 该写的名字写，缺的自动回落。
+  L011.REG_ALIAS = { EIP: 'IP', ESP: 'SP', EAX: 'AX', EBX: 'BX', ECX: 'CX', EDX: 'DX',
+                     ESI: 'SI', EDI: 'DI' };
+
+  L011.REG_WIDTH = { real: 4, prot: 8, 'prot+pg': 8 };
+})();

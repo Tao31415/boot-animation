@@ -1,0 +1,175 @@
+/* 左栏代码面板与 NOTE 区（spec:ui §四） */
+
+/* 各视图面板的样式。逐面板追加，选择器不跨面板复用。 */
+
+/* ---------- 代码面板 ---------- */
+#code { background: #161a20; line-height: 1.55; padding: 4px 0; overflow: auto; }
+#code .row { white-space: pre; }
+#code .ln {
+  display: inline-block;
+  width: 40px;
+  padding-right: 9px;
+  text-align: right;
+  color: var(--fg-1);
+  user-select: none;
+}
+#code .row.cur {
+  background: var(--hl-bg);
+  box-shadow: inset 3px 0 0 var(--hl);
+}
+#code .row.cur .ln::before { content: "\25B6 "; color: var(--hl); }
+#code .row.range { background: rgba(227, 179, 65, .05); }
+#code .row.jump { color: var(--fg-1); font-style: italic; }
+#code .err { color: #ff9a9a; background: #3a1414; padding: 0 4px; }
+.kw { color: #c586c0; }
+.nu { color: #b5cea8; }
+.cm { color: #6a9955; }
+.st { color: #ce9178; }
+.pp { color: #d7ba7d; }
+.ty { color: #4ec9b0; }
+
+#note b { color: var(--hl); font-weight: normal; }
+#note .cite { color: #6d7a8c; }
+#note .tag-inferred { color: #e3b341; }
+
+/* ---------- 顶栏控件与寄存器 chip ---------- */
+#controls { margin-bottom: 5px; }
+.btn {
+  display: inline-block;
+  border: 1px solid #4b5563;
+  border-radius: 4px;
+  padding: 2px 9px;
+  margin-right: 5px;
+  background: var(--bg-2);
+  color: var(--fg-0);
+  font: inherit;
+  cursor: pointer;
+}
+.btn:disabled { opacity: .4; cursor: default; }
+.btn.pri { border-color: #1f6feb; background: rgba(31, 111, 235, .13); color: #79b8ff; }
+.btn.warn { border-color: #9e6a03; background: rgba(158, 106, 3, .13); color: #e3b341; }
+.btn.on { border-color: #2ea043; color: #7fd89a; }
+.seg {
+  display: inline-block;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 8px;
+  margin-right: 4px;
+  background: var(--bg-0);
+  color: var(--fg-1);
+  font: inherit;
+}
+#prog { display: inline-block; width: 90px; height: 4px; background: var(--line); vertical-align: 2px; }
+#prog i { display: block; height: 100%; background: var(--accent); }
+.chip {
+  display: inline-block;
+  border: 1px solid #26303b;
+  border-radius: 3px;
+  padding: 1px 6px;
+  margin: 2px 4px 2px 0;
+  background: #11161d;
+}
+.chip b { color: var(--accent); font-weight: normal; }
+.chip.chg { border-color: var(--hl); background: var(--hl-bg); }
+.chip.chg b { color: #ffd76a; }
+.chip.inf { border-color: #9e6a03; }
+.chip.inf b { color: #e3b341; }
+@keyframes flash { 0% { filter: brightness(1.9); } 100% { filter: none; } }
+.chip.chg { animation: flash 600ms ease-out 1; }
+
+/* 面板占位与未读点 */
+.todo { display: flex; align-items: center; justify-content: center; height: 100%;
+  color: var(--fg-1); opacity: .6; font-size: 12px; }
+.tab.unread::after { content: " ●"; color: var(--hl); }
+select.seg { color: var(--fg-0); }
+
+/* ---------- 物理内存面板 ---------- */
+.panel { height: 100%; display: flex; flex-direction: column; }
+.mem-head { flex: 0 0 auto; padding: 6px 8px; border-bottom: 1px solid var(--line); background: #10151c; }
+.mem-note { color: var(--fg-1); font-size: 11px; margin-left: 6px; }
+.mem-scroll { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 8px 0; }
+.mem-grid { display: grid; grid-template-columns: 62px 1fr; align-items: start; }
+.ax { text-align: right; padding-right: 6px; font-size: 10px; color: var(--fg-1); line-height: 13px; }
+.ax-top { color: var(--fg-0); }
+.free { border-left: 2px dotted #222b36; color: #3b4654; font-size: 10px; padding-left: 6px; display: block; overflow: hidden; }
+.region {
+  display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap;
+  border-radius: 2px; padding: 0 6px; font-size: 11px; margin: 1px 0; min-height: 3px;
+}
+.region b { font-weight: normal; }
+.region .sz { opacity: .75; font-size: 10px; }
+.region em { font-style: normal; opacity: .6; font-size: 10px; }
+.r-sys  { background: rgba(46,160,67,.16); border: 1px solid var(--mem-sys);  color: #a8e6bb; }
+.r-set  { background: rgba(31,111,235,.16); border: 1px solid var(--mem-set); color: #9fd3ff; }
+.r-boot { background: rgba(158,106,3,.18); border: 1px solid var(--mem-boot); color: #ffd76a; }
+.r-lo   { background: rgba(164,14,38,.16); border: 1px solid var(--mem-lo);   color: #ff9a9a; }
+.r-proc { background: rgba(78,201,176,.14); border: 1px solid var(--proc);    color: #9fe8d6; }
+@keyframes pulse { 50% { filter: brightness(1.9); } }
+.region.wrote { border-color: var(--hl); animation: pulse 500ms 1; }
+
+/* ---------- 磁盘面板 ---------- */
+.dk-wrap { padding: 8px; overflow: auto; height: 100%; }
+.dk-top { color: var(--fg-1); font-size: 11px; margin-bottom: 6px; }
+/* 布局条：块数仍是 flex 权重，但每段有最小可见宽度（超级块/inode 表按占比只有几个像素，
+   放不下名字），排不下就换行——所以不要求"宽度=容量"，只要求每一段都看得见。 */
+.dk-bar { display: flex; flex-wrap: wrap; gap: 2px 1px; margin-bottom: 8px; }
+.seg-dk { flex-basis: 0; min-width: 96px; min-height: 40px; background: rgba(201,138,58,.10); border: 1px solid #4a3a22;
+  color: #d9b98a; font-size: 10px; padding: 2px 3px; overflow: hidden; white-space: nowrap; }
+.seg-dk b { display: block; font-weight: normal; }
+.seg-dk em { display: block; font-style: normal; opacity: .55; font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
+.seg-dk.cur { border-color: var(--hl); background: rgba(227,179,65,.14); color: #ffd76a; animation: pulse 500ms 1; }
+.dk-kv { display: grid; grid-template-columns: 128px 1fr; gap: 2px 8px; font-size: 12px; }
+.dk-kv .k { color: var(--fg-1); }
+.dk-kv .dimv { color: var(--fg-1); }
+.dk-h { color: var(--disk); font-size: 12px; margin: 10px 0 4px; border-bottom: 1px solid #4a3a22; }
+.dk-note { color: #7d8898; font-size: 11px; margin-top: 5px; line-height: 1.5; }
+.dk-inode.grayed, .dk-kv.grayed { opacity: .5; }
+.dk-zones { display: flex; align-items: center; gap: 3px; margin-top: 6px; font-size: 11px; }
+.dk-zones .k { color: var(--fg-1); margin-right: 5px; }
+.dk-zones i { font-style: normal; border: 1px solid var(--line); border-radius: 2px; padding: 1px 5px; background: #10151c; }
+.dk-zones i.cur { border-color: var(--hl); background: var(--hl-bg); color: #ffd76a; }
+.perm { color: #7fd89a; }
+
+/* ---------- VGA 80×25 ---------- */
+#view-vga { background: #000; padding: 6px; overflow: auto; }
+.vga-grid {
+  display: grid;
+  grid-template-columns: repeat(80, 1ch);
+  grid-auto-rows: 1.25em;
+  font-size: min(12px, .9vw);
+  line-height: 1.25em;
+  color: var(--vga-fg);
+  font-variant-ligatures: none;
+}
+.vga-grid .c { white-space: pre; overflow: hidden; }
+.vga-grid .c.cur { background: var(--vga-fg); color: #000; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------- 进程虚存面板 ---------- */
+.vm-wrap { height: 100%; display: flex; flex-direction: column; }
+.proc-chips { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 11px; flex-wrap: wrap; }
+.proc-chip { border: 1px solid var(--line); border-radius: 3px; padding: 1px 7px; color: var(--fg-1); cursor: pointer; background: #10151c; }
+.proc-chip.on { border-color: var(--accent); color: var(--accent); }
+.vm-body { flex: 1; min-height: 0; display: flex; gap: 10px; padding: 8px; }
+.vm-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.vm-h { color: var(--fg-1); font-size: 11px; margin-bottom: 5px; }
+.vm-stack { flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.vm-stack > span { display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; font-size: 11px; }
+.vm-stack .ax { flex: 0 0 62px; justify-content: flex-end; text-align: right; color: var(--fg-1); font-size: 10px; }
+.vm-seg { border-radius: 2px; padding: 0 6px; border: 1px solid var(--line); }
+.vm-seg b { font-weight: normal; }
+.vm-seg em { font-style: normal; opacity: .65; font-size: 10px; }
+.vm-seg.free { border: 1px dashed #222b36; color: #3b4654; background: none; }
+.s-text { background: rgba(78,201,176,.14); border-color: var(--proc); color: #9fe8d6; }
+.s-data { background: rgba(46,160,67,.14); border-color: var(--mem-sys); color: #a8e6bb; }
+.s-bss { background: rgba(46,160,67,.08); border-color: #235c33; color: #78b98c; }
+.s-heap { background: rgba(31,111,235,.12); border-color: var(--mem-set); color: #9fd3ff; }
+.s-stack { background: rgba(227,179,65,.12); border-color: var(--mem-boot); color: #ffd76a; }
+.pages { flex: 0 0 40%; }
+.pg-h, .pg-row { display: grid; grid-template-columns: 1fr 1.1fr 1fr .6fr; gap: 6px; font-size: 11px; }
+.pg-h { color: var(--fg-1); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
+.pg-row { padding: 2px 0; }
+.pg-row.cur { background: var(--hl-bg); box-shadow: inset 2px 0 0 var(--hl); }
+.vm-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: var(--fg-1); opacity: .65; text-align: center; line-height: 1.9; padding: 0 20px; }
+.vm-empty.small { opacity: .5; justify-content: flex-start; padding-top: 10px; line-height: 1.6; }
