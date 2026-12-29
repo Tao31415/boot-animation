@@ -1,13 +1,5 @@
-// Linux 0.11 启动过程动画 —— panim 版（MVP：数据驱动的三面板步进播放器）
-//
-// 数据来源：src/frames.h 由 tools/gen-frames.mjs 从 JS 帧表 + buildState() 烘焙而来，
-// JS 版仍是唯一真源；本插件只做"按时间步进 + 画三块面板"。
-//
-// zero-assumption：
-// - 一帧 = 一个完整世界状态（源码定位、寄存器、VGA 屏幕、文字说明）。
-// - 不插值、不做动画补间：每 0.7 秒整帧切到下一帧，等价于 JS 版的 TICK_MS。
-// - 三个面板：左=源码/寄存器，右=说明(what/why/cite)，下=VGA 屏幕。
-
+// Linux 0.11 boot player. The engine owns pause, rate and export.
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,26 +7,27 @@
 #include "env.h"
 #include "plug.h"
 #include "frames.h"
+#include "wrap.h"
 
 #define PLUG(name, ret, ...) ret name(__VA_ARGS__);
 LIST_OF_PLUGS
 #undef PLUG
 
 #ifndef FONT_CJK_PATH
-#define FONT_CJK_PATH "./assets/fonts/NotoSansTC-Regular.ttf"
+#define FONT_CJK_PATH "./assets/fonts/NotoSansSC-subset.ttf"
 #endif
 
-#define TICK_SECONDS 0.7f
+#define TICK_SECONDS 0.7
 #define BASE_FONT_SIZE 28
 #define VGA_COLS 80
+#define NOTE_LINE_HEIGHT 29
 
 typedef struct {
     size_t size;
     int frame_no;
-    float cursor;       // 当前帧已停留秒数
-    bool paused;
-    float speed;        // 0.5 / 1 / 2 / 4
+    double cursor;
     bool finished;
+    int note_scroll;
 } Plug;
 
 static Plug *p = NULL;
@@ -44,7 +37,7 @@ static Font g_ascii;    // 等宽（VGA/寄存器/源码定位）
 // ---- 字体资产：随库重载卸载/重建 ----
 static void load_assets(void)
 {
-    // 只加载实际用到的 1112 个码点：LoadFontEx(NULL, 0) 只装 ASCII，中文会变 ????
+    // LoadFontEx(NULL, 0) loads only ASCII.
     g_cjk = LoadFontEx(FONT_CJK_PATH, BASE_FONT_SIZE * 2,
                        FRAME_CODEPOINTS, FRAME_CODEPOINT_COUNT);
     GenTextureMipmaps(&g_cjk.texture);
@@ -65,8 +58,7 @@ void plug_reset(void)
 {
     p->frame_no = 0;
     p->cursor = 0.0f;
-    p->paused = false;
-    p->speed = 1.0f;
+    p->note_scroll = 0;
     p->finished = false;
 }
 
@@ -89,190 +81,155 @@ void *plug_pre_reload(void)
 void plug_post_reload(void *state)
 {
     p = (Plug*)state;
-    if (p->size < sizeof(*p)) {
+    if (p->size != sizeof(*p)) {
         TraceLog(LOG_INFO, "boot-animation: migrating state %zu -> %zu bytes", p->size, sizeof(*p));
         p = (Plug*)realloc(p, sizeof(*p));
+        if (!p) abort();
         p->size = sizeof(*p);
+        plug_reset();
     }
     load_assets();
 }
 
-// ---- 文本折行：按 UTF-8 码点测量宽度，超宽就换行（中文按字断行即可）----
-static int utf8_len(unsigned char c)
+static const Color FG = {235, 235, 245, 255};
+static const Color DIM = {171, 181, 198, 255};
+static const Color BOOT_BLUE = {118, 184, 255, 255};
+static const Color BOOT_GOLD = {255, 190, 103, 255};
+static const Color BOOT_GREEN = {159, 234, 181, 255};
+
+static void advance(float dt)
 {
-    if (c < 0x80) return 1;
-    if ((c & 0xE0) == 0xC0) return 2;
-    if ((c & 0xF0) == 0xE0) return 3;
-    if ((c & 0xF8) == 0xF0) return 4;
-    return 1;
+    if (p->finished || dt <= 0) return;
+    p->cursor += dt;
+    while (p->cursor >= TICK_SECONDS) {
+        p->cursor -= TICK_SECONDS;
+        if (p->frame_no == FRAME_COUNT - 1) {
+            p->finished = true;
+            break;
+        }
+        p->frame_no++;
+        p->note_scroll = 0;
+    }
 }
 
-// 返回绘制的行数。逐码点往 buf 里攒，攒到超过 max_w 就吐出一行。
-static int draw_wrapped(Font font, const char *text, float x, float y,
-                        float max_w, float fs, float line_h, Color color, int max_lines)
+static void label(Font font, const char *text, float x, float y, float size, Color color)
 {
-    if (!text || !*text) return 0;
-    char buf[512];
-    size_t used = 0;
-    int lines = 0;
-    const char *ptr = text;
-
-    while (*ptr && lines < max_lines) {
-        if (*ptr == '\n') {
-            if (used) {
-                buf[used] = '\0';
-                DrawTextEx(font, buf, (Vector2){x, y + lines * line_h}, fs, 0, color);
-                lines++;
-                used = 0;
-            }
-            ptr++;
-            continue;
-        }
-        int clen = utf8_len((unsigned char)*ptr);
-        if ((size_t)clen > strlen(ptr)) clen = 1;
-        if (used + (size_t)clen >= sizeof(buf) - 1) {
-            buf[used] = '\0';
-            DrawTextEx(font, buf, (Vector2){x, y + lines * line_h}, fs, 0, color);
-            lines++;
-            used = 0;
-            if (lines >= max_lines) break;
-        }
-        memcpy(buf + used, ptr, (size_t)clen);
-        used += (size_t)clen;
-        buf[used] = '\0';
-        if (MeasureTextEx(font, buf, fs, 0).x > max_w) {
-            used -= (size_t)clen;              // 当前码点放到下一行
-            buf[used] = '\0';
-            if (used) {
-                DrawTextEx(font, buf, (Vector2){x, y + lines * line_h}, fs, 0, color);
-                lines++;
-            }
-            used = 0;
-            if (lines >= max_lines) break;
-        }
-        ptr += clen;
-    }
-    if (used && lines < max_lines) {
-        buf[used] = '\0';
-        DrawTextEx(font, buf, (Vector2){x, y + lines * line_h}, fs, 0, color);
-        lines++;
-    }
-    return lines;
+    DrawTextEx(font, text, (Vector2){x, y}, size, 0, color);
 }
 
-static void panel(const char *title, float x, float y, float w, float h, Color accent)
+static void panel(Rectangle r, const char *title, float s, Color accent)
 {
-    DrawRectangleRec((Rectangle){x, y, w, h}, (Color){26, 26, 34, 255});
-    DrawRectangleLinesEx((Rectangle){x, y, w, h}, 1.0f, (Color){60, 60, 74, 255});
-    DrawRectangle((int)x, (int)y, (int)w, 3, accent);
-    DrawTextEx(g_cjk, title, (Vector2){x + 12, y + 10}, 22, 0, (Color){235, 235, 245, 255});
+    DrawRectangleRec(r, (Color){25, 31, 42, 255});
+    DrawRectangleRec((Rectangle){r.x, r.y, r.width, 3*s}, accent);
+    label(g_cjk, title, r.x + 16*s, r.y + 12*s, 23*s, accent);
+}
+
+static void draw_registers(Rectangle r, float s, const Frame *f)
+{
+    panel(r, "源码与寄存器", s, BOOT_BLUE);
+    float x = r.x + 16*s, y = r.y + 47*s;
+    const char *src = f->src_end_line > f->src_line
+        ? TextFormat("%s  L%d-%d", f->src_file, f->src_line, f->src_end_line)
+        : TextFormat("%s  L%d", f->src_file, f->src_line);
+    label(g_ascii, src, x, y, 21*s, FG);
+    label(g_cjk, TextFormat("当前任务  %s", f->task), x, y + 28*s, 20*s, DIM);
+    // Fill two columns, including CR0/CR3 and the page fault address CR2.
+    int rows = (f->reg_count + 1) / 2;
+    float step = fminf(24*s, (r.height - 115*s) / rows);
+    for (int i = 0; i < f->reg_count; ++i) {
+        const char *reg = TextFormat("%-6s  %s", f->reg_names[i], f->reg_values[i]);
+        label(g_ascii, reg, x + (i / rows) * r.width / 2, y + 64*s + (i % rows)*step,
+              fminf(19*s, step), strcmp(f->reg_values[i], "-") ? FG : DIM);
+    }
+}
+
+// A common line grid lets the reader scroll to every line, including long
+// citations. The line count depends on the viewport, not a character limit.
+static int note_lines(Rectangle r, float s, const Frame *f, int first, int visible)
+{
+    const char *blocks[] = {f->action, strcmp(f->action, f->what) ? f->what : "",
+                            "为什么", f->why, "出处", f->cite};
+    const Color colors[] = {BOOT_GOLD, FG, BOOT_BLUE, FG, BOOT_BLUE, DIM};
+    const float sizes[] = {26, 24, 24, 24, 24, 21};
+    int row = 0;
+    for (size_t i = 0; i < sizeof(blocks)/sizeof(*blocks); i++) {
+        const char *text = blocks[i];
+        if (!*text) continue;
+        if (i == 2 || i == 4) row++;
+        float size = sizes[i]*s;
+        while (*text) {
+            char line[LINE_BYTES];
+            text = next_line(g_cjk, size, r.width - 40*s, text, line);
+            if (row >= first && row < first + visible)
+                label(g_cjk, line, r.x + 16*s, r.y + (50 + (row-first)*NOTE_LINE_HEIGHT)*s, size, colors[i]);
+            row++;
+        }
+    }
+    return row;
+}
+
+static void draw_note(Rectangle r, float s, const Frame *f, bool rendering)
+{
+    panel(r, TextFormat("第 %d 步   ·   %s", f->no, f->evidence), s, BOOT_GOLD);
+    int visible = (int)((r.height - 64*s) / (NOTE_LINE_HEIGHT*s));
+    if (visible < 1) return;
+    int total = note_lines(r, s, f, 0, 0);
+    int limit = total > visible ? total - visible : 0;
+    if (!rendering) {
+        p->note_scroll -= (int)roundf(GetMouseWheelMove()*3);
+        if (IsKeyPressed(KEY_UP)) p->note_scroll--;
+        if (IsKeyPressed(KEY_DOWN)) p->note_scroll++;
+        if (IsKeyPressed(KEY_PAGE_UP)) p->note_scroll -= visible;
+        if (IsKeyPressed(KEY_PAGE_DOWN)) p->note_scroll += visible;
+    }
+    if (p->note_scroll > limit) p->note_scroll = limit;
+    if (p->note_scroll < 0 || rendering) p->note_scroll = 0;
+    note_lines(r, s, f, p->note_scroll, visible);
+    if (limit) {
+        float height = r.height - 64*s;
+        DrawRectangleRec((Rectangle){r.x + r.width - 10*s, r.y + 50*s + height*p->note_scroll/total,
+                                     4*s, height*visible/total}, BOOT_GOLD);
+        label(g_cjk, TextFormat("滚动阅读  %d–%d / %d", p->note_scroll + 1,
+              p->note_scroll + visible, total), r.x + r.width - 205*s, r.y + 14*s, 18*s, DIM);
+    }
+}
+
+static void draw_vga(Rectangle r, float s, const Frame *f)
+{
+    panel(r, "VGA   80 × 25", s, BOOT_GREEN);
+    float x = r.x + 16*s, y = r.y + 44*s;
+    float step = (r.height - 54*s) / FRAME_VGA_ROWS;
+    float size = fminf(step*1.2f, (r.width - 32*s) / MeasureTextEx(g_ascii, "M", 1, 0).x / VGA_COLS);
+    float cell = MeasureTextEx(g_ascii, "M", size, 0).x;
+    for (int row = 0; row < FRAME_VGA_ROWS; row++)
+        if (*f->vga[row]) label(g_ascii, f->vga[row], x, y + row*step, size, BOOT_GREEN);
+    int row = f->vga_cursor_row, col = f->vga_cursor_col;
+    if (row >= 0 && row < FRAME_VGA_ROWS && col >= 0 && col < VGA_COLS)
+        DrawRectangleRec((Rectangle){x + col*cell, y + row*step, cell, size}, BOOT_GREEN);
 }
 
 void plug_update(Env env)
 {
+    float w = env.screen_width, h = env.screen_height;
+    if (w <= 0 || h <= 0) return;
     const Frame *f = &FRAMES[p->frame_no];
+    float s = fminf(w / 1600, h / 900);
+    float margin = 26*s, gap = 16*s;
+    float top = 88*s, height = h - top - 48*s, left = w*0.395f;
+    float middle = 360*s;
+    ClearBackground((Color){13, 18, 26, 255});
+    label(g_cjk, TextFormat("Linux 0.11   /   %s", f->phase_label), margin, 15*s, 31*s, FG);
+    label(g_ascii, TextFormat("STEP %03d / %d    %s", f->no, FRAME_COUNT-1, f->mode),
+          margin, 53*s, 20*s, DIM);
+    DrawRectangleRec((Rectangle){margin, top - 9*s, (w-2*margin)*(f->no+1)/FRAME_COUNT, 2*s}, BOOT_BLUE);
 
-    // ---- 1. 时间步进 ----
-    if (!p->paused && !p->finished) {
-        p->cursor += env.delta_time * p->speed;
-        while (p->cursor >= TICK_SECONDS) {
-            p->cursor -= TICK_SECONDS;
-            if (p->frame_no + 1 >= FRAME_COUNT) {
-                p->frame_no = FRAME_COUNT - 1;
-                p->cursor = TICK_SECONDS;
-                p->finished = true;
-                break;
-            }
-            p->frame_no++;
-            f = &FRAMES[p->frame_no];
-        }
-    }
-
-    // ---- 2. 绘制 ----
-    float W = env.screen_width, H = env.screen_height;
-    float s = H / 900.0f;                 // 以 900 高为基准等比缩放
-    float m = W * 0.02f;
-    ClearBackground((Color){16, 16, 22, 255});
-
-    const Color FG = {235, 235, 245, 255};
-    const Color DIM = {160, 160, 178, 255};
-    const Color ACCENT = {92, 168, 255, 255};
-
-    // 顶栏
-    DrawTextEx(g_cjk, "Linux 0.11 启动过程动画（panim 版 · MVP 三面板）",
-               (Vector2){m, H * 0.02f}, 28 * s, 0, FG);
-    DrawTextEx(g_ascii, TextFormat("step %d / %d   phase: %s   mode: %s   speed: %.1fx",
-                                   p->frame_no, FRAME_COUNT - 1, f->phase, f->mode, p->speed),
-               (Vector2){m, H * 0.02f + 34 * s}, 18 * s, 0, DIM);
-
-    float top = H * 0.12f;
-    float left_w = W * 0.36f;
-    float right_x = m + left_w + W * 0.02f;
-    float right_w = W - right_x - m;
-    float middle_h = H * 0.50f;
-
-    // 左：源码定位 + 寄存器
-    panel("源码定位 / 寄存器", m, top, left_w, middle_h, ACCENT);
-    float lx = m + 12, ly = top + 44 * s;
-    DrawTextEx(g_ascii, TextFormat("%s : %d%s%s",
-                                   f->src_file && *f->src_file ? f->src_file : "(none)",
-                                   f->src_line,
-                                   f->src_end_line > f->src_line ? "-" : "",
-                                   f->src_end_line > f->src_line ? TextFormat("%d", f->src_end_line) : ""),
-               (Vector2){lx, ly}, 18 * s, 0, ACCENT);
-    ly += 34 * s;
-    DrawTextEx(g_cjk, "当前阶段", (Vector2){lx, ly}, 18 * s, 0, DIM);
-    ly += 26 * s;
-    DrawTextEx(g_cjk, f->phase_label, (Vector2){lx, ly}, 24 * s, 0, FG);
-    ly += 40 * s;
-    DrawTextEx(g_cjk, "寄存器", (Vector2){lx, ly}, 18 * s, 0, DIM);
-    ly += 26 * s;
-    for (int i = 0; i < f->reg_count && i < FRAME_MAX_REGS; ++i) {
-        DrawTextEx(g_ascii, TextFormat("%-6s = %s", f->reg_names[i], f->reg_values[i]),
-                   (Vector2){lx, ly}, 17 * s, 0, FG);
-        ly += 22 * s;
-        if (ly > top + middle_h - 24 * s) break;
-    }
-
-    // 右：说明（what / why / cite），中文自动折行
-    panel("发生了什么 / 为什么", right_x, top, right_w, middle_h, (Color){255, 180, 92, 255});
-    float rx = right_x + 12, ry = top + 44 * s;
-    float rw = right_w - 24;
-    ry += draw_wrapped(g_cjk, f->what, rx, ry, rw, 20 * s, 28 * s, FG, 6) * 28 * s;
-    ry += 12 * s;
-    DrawTextEx(g_cjk, "为什么", (Vector2){rx, ry}, 18 * s, 0, (Color){255, 180, 92, 255});
-    ry += 26 * s;
-    ry += draw_wrapped(g_cjk, f->why, rx, ry, rw, 17 * s, 24 * s, FG, 10) * 24 * s;
-    if (f->cite && *f->cite) {
-        ry += 8 * s;
-        draw_wrapped(g_cjk, f->cite, rx, ry, rw, 14 * s, 20 * s, DIM, 2);
-    }
-
-    // 下：VGA 屏幕（25 行 × 80 列，等宽 ASCII）
-    float vga_y = top + middle_h + H * 0.03f;
-    float vga_h = H - vga_y - H * 0.06f;
-    float vga_x = m, vga_w = W - 2 * m;
-    panel("VGA 屏幕（文本模式）", vga_x, vga_y, vga_w, vga_h, (Color){110, 230, 140, 255});
-    DrawRectangle((int)(vga_x + 1), (int)(vga_y + 38 * s),
-                  (int)(vga_w - 2), (int)(vga_h - 39 * s), (Color){8, 8, 10, 255});
-    float cell_w = MeasureTextEx(g_ascii, "M", 15 * s, 0).x;
-    float line_h = 18 * s;
-    float tx = vga_x + 12, ty = vga_y + 42 * s;
-    for (int r = 0; r < FRAME_VGA_ROWS; ++r) {
-        const char *line = f->vga[r];
-        if (line && *line) DrawTextEx(g_ascii, line, (Vector2){tx, ty + r * line_h}, 15 * s, 0, (Color){190, 255, 190, 255});
-        if (r > 0 && ty + r * line_h > vga_y + vga_h - line_h) break;
-    }
-    // 光标块
-    int cr = f->vga_cursor_row, cc = f->vga_cursor_col;
-    if (cr >= 0 && cr < FRAME_VGA_ROWS && cc >= 0 && cc < VGA_COLS) {
-        DrawRectangle((int)(tx + cc * cell_w), (int)(ty + cr * line_h),
-                      (int)cell_w, (int)(line_h * 0.9f), (Color){190, 255, 190, 200});
-    }
-
-    // 底部提示
-    DrawTextEx(g_cjk, "SPACE 暂停 | Q 重置 | R 渲染 mp4 | H 热重载 | , . 调速",
-               (Vector2){m, H * 0.965f}, 16 * s, 0, DIM);
+    draw_registers((Rectangle){margin, top, left, middle}, s, f);
+    draw_note((Rectangle){margin + left + gap, top, w - 2*margin - left - gap, height}, s, f, env.rendering);
+    draw_vga((Rectangle){margin, top + middle + gap, left, height - middle - gap}, s, f);
+    label(g_cjk, "空格 暂停   /   ↑ ↓ 滚动说明   /   Q 重置   /   R 渲染   /   H 热重载   /   , . 调速   /   0 恢复原速",
+          margin, h - 35*s, 19*s, DIM);
+    // Render t=0 first. In export mode, 320 × 0.7 s × 60 Hz = 13440 images.
+    advance(env.delta_time);
 }
 
 bool plug_finished(void)

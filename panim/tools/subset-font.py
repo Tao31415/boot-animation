@@ -1,52 +1,51 @@
 #!/usr/bin/env python3
-"""按 frames.h 里的 FRAME_CODEPOINTS 裁剪简体中文字体。
-
-macOS 系统自带的 Hiragino Sans GB.ttc 是简体中文字库（NotoSansTC 是繁体，
-缺"过/码/当/为"等简体字形），但 TTC 有 22MB、超仓库单文件 10MB 上限。
-这里用 fontTools 按实际用到的 1112 个码点做子集，产物约几百 KB，
-既支持简体、又能安全入库。
-
-依赖（仅构建时需要，运行时不需要）:
-    pip3 install --user fonttools brotli
-
-usage: python3 panim/tools/subset-font.py
-"""
-import re
+"""Build or verify the offline Noto Sans SC subset used by the native player."""
+import argparse
+from hashlib import sha256
 from pathlib import Path
+import re
 from fontTools import subset
-from fontTools.ttLib import TTFont, TTCollection
+from fontTools.ttLib import TTFont
 
-HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent
+ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "src" / "frames.h"
-SRC_TTC = Path("/System/Library/Fonts/Hiragino Sans GB.ttc")
-OUT_TTF = ROOT / "assets" / "fonts" / "NotoSansSC-subset.ttf"
+OUT = ROOT / "assets" / "fonts" / "NotoSansSC-subset.ttf"
+# @expo-google-fonts/noto-sans-sc@0.4.4, package/400Regular/NotoSansSC_400Regular.ttf
+SOURCE_HASH = "d45f67f0a7c0ca3f256950777ce6a61cc7ce5f9696d02900cbbaac25f8aa7d16"
 
-# 从生成的头文件里读 FRAME_CODEPOINTS 数组
-text = HEADER.read_text(encoding="utf-8")
-m = re.search(r"FRAME_CODEPOINTS\[\]\s*=\s*\{(.*?)\};", text, re.S)
-if not m:
-    raise SystemExit("frames.h 中找不到 FRAME_CODEPOINTS，请先跑 gen-frames.mjs")
-cps = [int(x) for x in re.findall(r"\d+", m.group(1))]
-print(f"码点数: {len(cps)}")
 
-if not SRC_TTC.exists():
-    raise SystemExit(f"找不到源字体: {SRC_TTC}（仅 macOS 有；其他平台需自备简体中文字体）")
+def verify(font, wanted):
+    missing = sorted(wanted.difference(font.getBestCmap()))
+    if missing:
+        raise SystemExit("缺少字形 " + " ".join(f"U+{c:04X}" for c in missing))
 
-# 取 TTC 的 face 0（Hiragino Sans GB，简体中文字形）
-coll = TTCollection(str(SRC_TTC))
-font = coll.fonts[0]
 
-options = subset.Options()
-options.set(layout_features="*", name_IDs="*", notdef_glyph=True, recommended_glyphs=True)
-subsetter = subset.Subsetter(options=options)
-subsetter.populate(unicodes=cps)
-subsetter.subset(font)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--check", action="store_true")
+    source.add_argument("--source", type=Path, help="NotoSansSC_400Regular.ttf")
+    args = parser.parse_args()
+    match = re.search(r"FRAME_CODEPOINTS\[\]\s*=\s*\{(.*?)\};", HEADER.read_text(encoding="utf-8"), re.S)
+    if not match:
+        raise SystemExit("请先生成 frames.h")
+    wanted = {int(x) for x in re.findall(r"\d+", match.group(1))}
+    if args.source:
+        if sha256(args.source.read_bytes()).hexdigest() != SOURCE_HASH:
+            raise SystemExit("源字体与记录版本不符，未修改子集")
+        font = TTFont(args.source, recalcTimestamp=False)
+        verify(font, wanted)
+        options = subset.Options()
+        options.set(layout_features=[], notdef_glyph=True, recommended_glyphs=True)
+        subsetter = subset.Subsetter(options=options)
+        subsetter.populate(unicodes=wanted)
+        subsetter.subset(font)
+        verify(font, wanted)
+        font.save(OUT)
+    with TTFont(OUT) as font:
+        verify(font, wanted)
+        print(f"{font['name'].getDebugName(1)} · {len(wanted)} 个码点完整 · {OUT.stat().st_size / 1024:.0f} KiB")
 
-OUT_TTF.parent.mkdir(parents=True, exist_ok=True)
-font.flavor = None  # 输出裸 TTF，raylib LoadFontEx 直接可读
-font.save(str(OUT_TTF))
-size = OUT_TTF.stat().st_size
-print(f"生成 {OUT_TTF}: {size/1024:.0f} KiB")
-if size > 10 * 1024 * 1024:
-    print("警告: 超过仓库单文件 10MB 上限")
+
+if __name__ == "__main__":
+    main()

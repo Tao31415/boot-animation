@@ -273,3 +273,21 @@ test('verification catches invalid anchors, missing sources, and end lines past 
     assert.deepEqual(L.runVerify(), []);
   }
 });
+
+test('both players expose full-width registers, including unknown values and CR2', () => {
+  const field = (n, name) => L.displayRegisters(at(n)).find(r => r.name === name);
+  assert.equal(field(62, 'BP').text, '0x013F');
+  assert.equal(field(264, 'EBP').text, '0x00FFDFA0');
+  assert.equal(field(315, 'ESP').text, '—');
+  assert.equal(field(315, 'CR2').text, '0x10000000');
+  assert.equal(field(315, 'CR2').changed, true);
+  assert.equal(field(316, 'CR2').changed, false);
+  for (const { no } of L.STEPS) {
+    const s = at(no), names = L.displayRegisters(s).map(r => r.name);
+    assert.equal(new Set(names).size, names.length);
+    assert.ok(L.EVIDENCE_LABELS[s.evidence]);
+    for (const name of Object.keys(s.regs)) {
+      assert.ok(names.includes(name) || names.some(n => L.REG_ALIAS[n] === name), no + ' ' + name);
+    }
+  }
+});

@@ -58,8 +58,10 @@ LIBS   := $(RL_LINK) $(RL_SYSLIBS) -lm
 ENGINE := $(BIN)/panim
 PLUG   := $(TMP)/libbootanim.$(PLUG_EXT)
 FRAMES := $(ROOT)/src/frames.h
+RENDER_TEST := $(TMP)/render-test
+PLUGIN_SOURCES := $(ROOT)/plug.c $(FRAMES) $(ROOT)/src/wrap.h
 
-.PHONY: all build engine plug gen run test clean help info
+.PHONY: all build engine plug gen check-gen run test test-render clean help info
 
 all: build
 
@@ -85,7 +87,7 @@ $(ENGINE): $(PANIM)/panim/panim.c $(PANIM)/panim/ffmpeg_linux.c | $(BIN)
 	@echo "  -> $@"
 
 plug: $(PLUG)
-$(PLUG): $(ROOT)/plug.c $(FRAMES) | $(TMP)
+$(PLUG): $(PLUGIN_SOURCES) | $(TMP)
 	$(CC) $(CFLAGS) -fPIC -shared $< -o $@ $(LIBS)
 	@echo "  -> $@"
 
@@ -93,8 +95,17 @@ $(PLUG): $(ROOT)/plug.c $(FRAMES) | $(TMP)
 run: build
 	cd $(PANIM) && $(ENGINE) $(PLUG)
 
-test: build
-	@bash $(ROOT)/tests/smoke.sh "$(ROOT)" "$(PANIM)" "$(ENGINE)" "$(PLUG)" "$(PLUG_EXT)"
+check-gen:
+	node $(ROOT)/tools/gen-frames.mjs --check
+
+$(RENDER_TEST): $(ROOT)/tests/render.c $(PLUGIN_SOURCES) | $(TMP)
+	$(CC) $(CFLAGS) $< -o $@ $(LIBS)
+
+test-render: $(RENDER_TEST)
+	cd $(PANIM) && $(RENDER_TEST) $(if $(SCREENSHOTS),$(TMP))
+
+test: check-gen build test-render
+	@bash $(ROOT)/tests/smoke.sh "$(ROOT)" "$(PANIM)" "$(ENGINE)" "$(PLUG)"
 
 clean:
 	rm -rf $(BIN) $(TMP)
