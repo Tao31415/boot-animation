@@ -16,6 +16,7 @@
   function segRange(p, name) {
     var s = p.vm || {};
     if (name === 'stack') return { start: (s.stack ? s.stack.top : 0) - (s.stack ? s.stack.size : 0), size: s.stack ? s.stack.size : 0 };
+    if (name === 'gap1' && !s.heap) return { size: 0 };
     if (name === 'gap1') return { start: s.heap ? s.heap.start + s.heap.size : 0, size: (s.stack ? s.stack.top - s.stack.size : 0) - (s.heap ? s.heap.start + s.heap.size : 0) };
     if (name === 'heap') return { start: s.heap ? s.heap.start : 0, size: s.heap ? s.heap.size : 0 };
     if (name === 'gap2') return { start: s.bss ? s.bss.start + s.bss.size : (s.data ? s.data.start + s.data.size : 0), size: (s.heap ? s.heap.start : 0) - (s.bss ? s.bss.start + s.bss.size : (s.data ? s.data.start + s.data.size : 0)) };
@@ -77,9 +78,13 @@
           if (!free && p.vm && p.vm[name]) edges.push(name + ' @ ' + hx(r.start, 1));
           return '';
         }
+        var label = free ? '间隙' : name;
+        var bss = p.vm && p.vm.bss;
+        if (name === 'stack' && bss && r.start >= bss.start &&
+            r.start + r.size <= bss.start + bss.size) label = 'stack（位于 bss 内）';
         return '<span class="ax">' + hx(r.start, 7) + '</span>' +
           '<span class="vm-seg ' + (free ? 'free' : 's-' + name) + '">' +
-          '<b>' + (free ? '间隙' : name) + '</b><em>' + dec(r.size) + ' B</em></span>';
+          '<b>' + label + '</b><em>' + dec(r.size) + ' B</em></span>';
       }).join('');
       if (edges.length) segs += '<small class="vm-edge">零长度 · ' + edges.join(' · ') + '</small>';
       if (!p.vm) segs = '<small class="vm-edge">旧地址空间已拆除</small>';

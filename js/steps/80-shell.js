@@ -8,13 +8,6 @@
   // a.out layout is shared with the fork and execve stages.
   var SH_VM = L011.shellVM;
   var SH_PAGES = L011.shellPages;
-  var KERN_VM = {
-    text: { start: 0x00000, size: 0x1B000 },
-    data: { start: 0x1B000, size: 0x1EAA1 - 0x1B000 },
-    bss: { start: 0x1EAA1, size: 0x22F50 - 0x1EAA1 },
-    heap: { start: 0, size: 0 },
-    stack: { top: 0x21E80, size: 4096 }
-  };
 
   S.push(
     {
@@ -34,10 +27,10 @@
       },
       phys: { upsert: L011.kernelMemAt(6) },
       procs: { upsert: [
-        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（for(;;) pause()；schedule 内圈只数 task[63]..task[1]，0 号是兜底）', vm: KERN_VM, pages: [] },
-        { slot: 1, pid: 1, name: 'init', state: 'WAIT（睡在 wait 队列，等 shell 退出）', fd: '—', vm: KERN_VM, pages: [] },
+        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（for(;;) pause()；schedule 内圈只数 task[63]..task[1]，0 号是兜底）', vm: L011.kernelVM, pages: [] },
+        { slot: 1, pid: 1, name: 'init', state: 'WAIT（睡在 wait 队列，等 shell 退出）', fd: '0=1=2=/dev/tty0', tty: -1, leader: 0, vm: L011.kernelVM, pages: [] },
         { slot: 3, pid: 3, name: '/etc/update（后台作业）', state: 'INT（实测 state=1、father=1、tty=-1）',
-          fd: '0=/etc/rc · 1=2=/dev/tty0（rc shell 死后那张 struct file 还在，f_count=1）',
+          fd: '0=/etc/rc · 1=2=/dev/tty0（继承自 rc shell）',
           vm: { text: { start: 0, size: 0 }, data: { start: 0, size: 0 }, bss: { start: 0, size: 0 },
                 heap: { start: 0, size: 0 }, stack: { top: 0x4000000, size: 4096 } }, pages: [] },
         { slot: 2, pid: 4, tty: 0, leader: 1, name: '/bin/sh（登录 shell）', state: 'RUN（在 tty_read 里，还没睡）', fd: 'tty0 ×3（同一张 filp）· 实测 tty=0、pgrp=sess=4',
@@ -46,7 +39,7 @@
       disk: 'clear',
       vga: { lines: ['Loading system ...', '', 'Partition table ok.', '39065/62000 free blocks',
                      '19520/20666 free inodes', '3450 buffers = 3532800 bytes buffer space',
-                     'Free mem: 12582912 bytes', ' Ok.', '[/usr/root]#'] }
+                     'Free mem: 12582912 bytes', ' Ok.', '[/usr/root]# '] }
     },
     {
       action: "检查终端号和读取参数。",
@@ -67,13 +60,14 @@
     },
     {
       action: "shell 睡眠，示例切换到 task[0]。",
-      no: 267, phase: 'shell', tag: 'verified', focus: 'vmem', current: 0,
+      no: 267, phase: 'shell', tag: 'inferred', focus: 'vmem', current: 0,
       src: { file: 'kernel/chr_drv/tty_io.c', line: 126, endLine: 128, expect: 'interruptible_sleep_on(&queue->proc_list);' },
       what: '睡下去：cli（:124）→ 把自己的指针写进 secondary.proc_list → state=TASK_INTERRUPTIBLE（sched.c:177）→ schedule()（:178）挑走 CPU。从这一帧起 task[2]（slot 2 · pid 4）停在这里不动，跑的是 task[0] 的 for(;;) pause()。',
       why: "shell 在 cli 区间内休眠。切换到 idle 时 CPU 使用 task[0] 自己的 TSS，不能把睡眠中 shell 的 IF 和内核栈继续当作当前现场。",
-      regs: { EIP: 0x6a5f, ESP: null, EBP: null, EFLAGS: 0x202, EAX: null },
+      regs: { EIP: 0x6a5f, ESP: null, EBP: null, EFLAGS: 0x202, EAX: null,
+        EBX: null, ECX: null, EDX: null, ESI: null, EDI: null },
       procs: { upsert: [
-        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（pause() 里空转，中断一来到它）', vm: KERN_VM, pages: [] },
+        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（pause() 里空转，中断一来到它）', vm: L011.kernelVM, pages: [] },
         { slot: 2, pid: 4, tty: 0, leader: 1, name: '/bin/sh（登录 shell）', state: 'WAIT（挂在 tty_table[0].secondary.proc_list）', fd: 'tty0 ×3（同一张 filp）· 实测 tty=0、pgrp=sess=4',
           vm: SH_VM, pages: SH_PAGES }
       ] },
@@ -92,17 +86,17 @@
       action: "规范处理逐字回显前三个字符 hel。",
       no: 269, evidence: 'record', phase: 'shell', tag: 'verified', focus: 'vga',
       src: { file: 'kernel/chr_drv/tty_io.c', line: 145, endLine: 150, expect: 'void copy_to_cooked(struct tty_struct * tty)' },
-      what: 'do_tty_interrupt(0) → copy_to_cooked(&tty_table[0])：GETCH 从 read_q 取一个字节，做 ICRNL 一类的输入翻译（:151-158）、ICANON/ISIG 判定（:161-209）、回显（:212-224），最后 PUTCH 进 secondary（:225）。前三个键 h/e/l 已经走完全程，屏幕上 L8 从 `[/usr/root]#` 长成 `[/usr/root]# hel`。',
-      why: '回显既不是 read() 干的，也不是 keyboard.S 直接干的，而是这同一个中断尾巴上的规范层：PUTCH 到 write_q 之后立刻 tty->write(tty)，控制台的 write 函数就是 tty_table[0] 里填的 con_write（tty_io.c:61），它把字符按 (row*80+col)*2 写进 0xB8000。所以"打字看得见"和"read 返回"是两件事。put 里打头那个空格不是回显，是**提示符的第 13 个字符**：/etc/profile 里写的是 PS1=\'[`pwd`]# \'（# 后面带一个空格，实测见第 8 阶段帧 263），而锚点的 vga.lines 只能存字符串、merge.js 又按"末行行尾"推光标 ⇒ 锚点那行记成 \'[/usr/root]#\'（12 字符），第 13 个空格由这一帧 put 串的前导空格补上，于是回显的 h 正好落在 col 13。顶栏仍站在 idle 那一摞上（中断上下文），ESP/EBP 往 copy_to_cooked 的帧里再退一档。',
+      what: 'do_tty_interrupt(0) → copy_to_cooked(&tty_table[0])：GETCH 从 read_q 取一个字节，做 ICRNL 一类的输入翻译（:151-158）、ICANON/ISIG 判定（:161-209）、回显（:212-224），最后 PUTCH 进 secondary（:225）。前三个键 h/e/l 已经走完全程，屏幕上 L8 从 `[/usr/root]# ` 长成 `[/usr/root]# hel`。',
+      why: "提示符末尾的空格由 shell 提前写入。终端驱动把 h、e、l 依次送入 write_q，再调用 con_write，首字符落在第 13 列（从 0 起）。规范模式下，屏幕已出现字符，read 仍在等待完整的一行。",
       regs: { EIP: 0x000151F0, ESP: 0x0001C08C, EBP: 0x0001C098 },
-      vga: { put: ' hel' },
+      vga: { put: 'hel' },
       cite: 'kernel/chr_drv/tty_io.c:145-227（尤其 149-150、212-223、225）,51-64（tty_table[0] 的 write 字段 = con_write）；kernel/chr_drv/console.c:445；System.map copy_to_cooked=0x151f0 con_write=0x15a88 do_tty_interrupt=0x15a14'
     },
     {
       action: "继续回显 lo。命令已显示，尚未提交。",
       no: 270, evidence: 'record', phase: 'shell', tag: 'verified', focus: 'vga',
       src: { file: 'kernel/chr_drv/tty_io.c', line: 225, expect: 'PUTCH(c,tty->secondary);' },
-      what: '剩下两个键 l/o 同样处理完：secondary 里现在是 "hello" 五个字节 —— head=5、tail=0、data 仍然是 0；屏幕上 L8 已是 `[/usr/root]# hello`（提示符 12 字符 + 第 13 格空格 + 5 个回显字符，光标停在 col 18）。',
+      what: '剩下两个键 l/o 同样处理完：secondary 里现在是 "hello" 五个字节 —— head=5、tail=0、data 仍然是 0；屏幕上 L8 已是 `[/usr/root]# hello`（提示符 13 字符 + 5 个回显字符，光标停在 col 18）。',
       why: 'data 是"这一行完成了没有"的计数，只有 \\n（或 EOF）才让它 ++（:210-211），所以字符虽然已经被搬进 secondary、也已经回显，read() 还是拿不到它们。ERASE 能删掉刚打的字符正是这个机制：tty_io.c:177-190 直接 DEC(secondary.head) 把最后一个字节从行里抹掉，再按 ECHO 往 write_q 塞一个 127（被删的那个字符是控制符时才塞两个，:183-185）。退格键之所以就是 ERASE，是因为 US key_map 里 0x0E→127，而 INIT_C_CC 的 c_cc[VERASE] 也是 \\177。',
       vga: { put: 'lo' },
       cite: 'kernel/chr_drv/tty_io.c:177-190,210-211,225；include/linux/tty.h:25（DEC）,28（LAST）,63（INIT_C_CC 的 VERASE=\\177）；kernel/chr_drv/keyboard.S:298（.byte 127,9 → 0x0E=退格=127、0x0F=tab=9）；include/termios.h:66（VERASE 2）'
@@ -124,7 +118,7 @@
       why: '反直觉的地方：这句每敲一个键都执行一次（它在 while 之外、函数结尾）。前 5 个键也都把 shell 唤成 READY 过，但它在 :256-258 一看 data==0 就又睡回去了（interruptible_sleep_on 尾部有 goto repeat）。所以"行结束才返回"的门是 canonical 条件，不是 wake_up 的时机。另外 keyboard.S 的 put_queue 也会把 state 清 0（:102-106），不过那是对着 read_q 的 proc_list 做的，规范模式下没人睡在那儿。',
       regs: { EIP: 0x00006F27, ESP: 0x0001C088 },
       procs: { upsert: [
-        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（中断从这里返回）', vm: KERN_VM, pages: [] },
+        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（中断从这里返回）', vm: L011.kernelVM, pages: [] },
         { slot: 2, pid: 4, tty: 0, leader: 1, name: '/bin/sh（登录 shell）', state: 'READY（state=0，等 schedule 挑中）', fd: 'tty0 ×3（同一张 filp）· 实测 tty=0、pgrp=sess=4',
           vm: SH_VM, pages: SH_PAGES }
       ] },
@@ -137,7 +131,8 @@
       src: { file: 'kernel/chr_drv/tty_io.c', line: 262, endLine: 272, expect: 'GETCH(tty->secondary,c);' },
       what: 'shell 被挑回来（idle 的下一轮 pause() 进 schedule()，或下一次 do_timer 的 counter 用尽）：tty_read 从睡点继续，这次 EMPTY 为假、data=1 → 判定不成立，进 do-while 逐字节 GETCH + put_fs_byte 拷进用户 buf；拷到 \\n 时 secondary.data--（:263-264），队列空 → 出循环。',
       why: "调度恢复 shell 的内核栈。sleep_if_empty 在返回前执行 sti，tty_read 通过 FS 和 put_fs_byte 逐字节写入用户缓冲区。",
-      regs: { EIP: 0x000155BE, ESP: 0xFFDF94, EBP: 0xFFDFA0, EFLAGS: 0x00000202 },
+      regs: { EIP: 0x000155BE, ESP: 0xFFDF94, EBP: 0xFFDFA0, EFLAGS: 0x00000202,
+        EBX: 0, ECX: 0x03ffff40, EDX: 0x400, ESI: 0, EDI: 0 },
       procs: { upsert: [
         { slot: 2, pid: 4, tty: 0, leader: 1, name: '/bin/sh（登录 shell）', state: 'RUN（tty_read 里往用户 buf 拷 6 字节）', fd: 'tty0 ×3（同一张 filp）· 实测 tty=0、pgrp=sess=4',
           vm: SH_VM, pages: SH_PAGES }

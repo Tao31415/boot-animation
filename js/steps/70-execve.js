@@ -24,13 +24,11 @@
       phys: { upsert: kernelMemAt(2) },
       procs: { upsert: [
         { slot: 0, pid: 0, name: 'init_task', state: 'RUN',
-          vm: { text: { start: 0x00000, size: 0x1B000 }, data: { start: 0x1B000, size: 0x1EAA1 - 0x1B000 },
-                bss: { start: 0x1EAA1, size: 0x22F50 - 0x1EAA1 }, heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } },
+          vm: L011.kernelVM,
           pages: [] },
-        { slot: 1, pid: 1, name: 'init', state: 'RUN', fd: '/dev/tty0 ×3（本阶段建立）',
-          vm: { text: { start: 0x00000, size: 0x1B000 }, data: { start: 0x1B000, size: 0x1EAA1 - 0x1B000 },
-                bss: { start: 0x1EAA1, size: 0x22F50 - 0x1EAA1 }, heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } },
-          pages: [{ l: 0, pte: 0x00000005, pa: 0x00000, perm: 'r-x' }] }
+        { slot: 1, pid: 1, name: 'init', state: 'RUN', fd: '尚未打开终端', tty: -1, leader: 0,
+          vm: L011.kernelVM,
+          pages: [{ l: 0, pte: 0x00000005, pa: 0x00000, use: '低端页' }] }
       ] },
       current: 1,
       disk: 'clear',
@@ -52,7 +50,7 @@
     {
       action: "挂载根文件系统，打印空闲块与空闲 inode 数。",
       no: 230, evidence: 'record', phase: 'execve', tag: 'verified', focus: 'vga',
-      src: { file: 'init/main.c', line: 111, expect: 'drive_info = DRIVE_INFO;' },
+      src: { file: 'init/main.c', line: 172, expect: 'setup((void *) &drive_info);' },
       what: '同一个系统调用的收尾：hd.c:156-157 连着执行 rd_load() 与 mount_root()，屏幕跟着多出 L3/L4 两行 —— `39065/62000 free blocks` 与 `19520/20666 free inodes`。这一帧本身讲的是 mount_root() 之前的另一件事：为什么 setup 传的是 &drive_info 而不是 BIOS 表的原地址 0x90080 —— main() 一进来就把 setup 收集来的 32 字节拷进了 .bss（main.c:102 定义、:111 赋值），传的是这份副本。',
       why: '两行字幕出自 fs/super.c 的 mount_root()：:269-274 数完 s_zmap 里 0 的个数打 `%d/%d free blocks`，:275-280 数 s_imap 打 `%d/%d free inodes`，两个分母就是超级块里的 s_nzones=62000、s_ninodes=20666（facts.js superblock 同值），分子是**空闲数**：本机按镜像的 imap（块 2..4）/zmap（块 5..12）逐位复算，free blocks = 39065、free inodes = 19520，与实跑屏幕逐字相同（inodes 那一圈的次数是 s_ninodes+1=20667 次，照 :276 的 `i=s_ninodes+1; while(--i>=0)`）。反直觉的地方在 drive_info 那一半：0x90000 那块 boot 参数区此时早就被 buffer_init() 铺成缓冲区池了（fs/buffer.c:361 从 4MB 往下逐 BLOCK_SIZE 铺，帧 26 已经把 boot-param 区域 drop 掉），不趁早拷走，等到 sched_init/fork 之后再读 0x90080 就是读别人的 buffer。内核侧这帧站在 mount_root()（System.map 0xd228）里，比 sys_setup 深一层调用，所以 ESP 再往下挪一档（帧深属推演，其余继承帧 229）。',
       cite: 'init/main.c:59（#define DRIVE_INFO (*(struct drive_info *)0x90080)）,102,111,172；fs/buffer.c:361；实现在 kernel/blk_drv/hd.c:156-157 与 fs/super.c:261-280（两文件均清单外）；System.map mount_root=0xd228 rd_load=0x14f98；facts.js superblock（s_ninodes 20666、s_nzones 62000）+ 镜像 imap/zmap 逐位复算（free 39065 / 19520）',
@@ -93,6 +91,7 @@
     /* ---------- 234–235：dup(0) 两次 ---------- */
     {
       action: "dup(0) 建立标准输出 fd 1。",
+      procs: { upsert: [{ pid: 1, fd: '0=1=/dev/tty0（f_count 2）' }] },
       no: 234, phase: 'execve', tag: 'verified', focus: 'vmem',
       src: { file: 'init/main.c', line: 174, expect: '(void) dup(0);' },
       what: '回到 ring3 打第二次字：第一次 dup(0) → fd 1（标准输出）。dup 不改 file 结构，只是把 current->filp[0] 这个指针再抄一份到 filp[1]，并把 f_count 从 1 抬到 2。',
@@ -148,9 +147,9 @@
       why: "示例中 task[1] 及其页表已占两页，新任务页为 0xFFD000，内核栈顶为 0xFFE000。",
       cite: 'init/main.c:179；kernel/fork.c:22,69,78,81,82,84,85,94,98,141；include/linux/sched.h:4（NR_TASKS 64）；实测 slot/pid 见 notes/2026-09-20-pid-vs-slot.md §3（slot2 pid2 start_code=0x08000000）',
       phys: { upsert: [freePages(3)] },
-      procs: { upsert: [{ slot: 2, pid: 2, name: 'init 的副本（还没 execve）', state: 'UNINT', fd: '0=1=2=/dev/tty0（f_count 4）',
-        vm: { text: { start: 0, size: 0 }, data: { start: 0, size: 0 }, bss: { start: 0, size: 0 },
-              heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } }, pages: [] }] }
+      procs: { upsert: [{ pid: 1, fd: '0=1=2=/dev/tty0' },
+        { slot: 2, pid: 2, name: 'init 的副本（还没 execve）', state: 'UNINT', fd: '0=1=2=/dev/tty0（继承父进程的描述符）',
+        vm: L011.kernelVM, pages: [] }] }
     },
     {
       no: 240, phase: 'execve', tag: 'verified', focus: 'vmem',
@@ -206,7 +205,8 @@
       regs: { CS: 0x000F, DS: 0x0017, ES: 0x0017, FS: 0x0017, GS: 0x0017, SS: 0x0017,
               EIP: 0x000064EC, ESP: 0x00021E80, EFLAGS: 0x00000202 },
       disk: 'clear',
-      procs: { upsert: [{ slot: 2, pid: 2, name: 'init 的副本 → 即将变 sh', fd: '0=/etc/rc · 1=2=/dev/tty0' }] }
+      procs: { upsert: [{ pid: 1, fd: '0=1=2=/dev/tty0' },
+        { slot: 2, pid: 2, name: 'init 的副本 → 即将变 sh', fd: '0=/etc/rc · 1=2=/dev/tty0' }] }
     },
 
     /* ---------- 245–256：do_execve 走一遍 ---------- */
@@ -279,7 +279,8 @@
       regs: { EIP: 0x0000E14E, ESP: 0xFFDF10 },
       disk: 'clear',
       phys: { upsert: [freePages(5)] },
-      procs: { upsert: [{ slot: 2, pid: 2, name: 'init 的副本 → 即将变 sh', note: '字符串区起点 0x3FFFFED（段基相对），栈表格还没建' }] }
+      procs: { upsert: [{ pid: 1, fd: '0=1=2=/dev/tty0' },
+        { slot: 2, pid: 2, name: 'init 的副本 → 即将变 sh', note: '字符串区起点 0x3FFFFED（段基相对），栈表格还没建' }] }
     },
     {
       action: "提交新的可执行文件，准备拆除旧映射。",
@@ -291,6 +292,7 @@
       regs: { EIP: 0x0000E512, ESP: 0xFFDF30 }
     },
     {
+      procs: { upsert: [{ pid: 2, vm: null, pages: [] }] },
       no: 253, phase: 'execve', tag: 'verified', focus: 'vmem',
       src: { file: 'mm/memory.c', line: 105, expect: 'int free_page_tables(unsigned long from,unsigned long size)' },
       what: "free_page_tables 拆除子任务旧映射，释放旧页表页。",
@@ -373,9 +375,8 @@
       cite: 'init/main.c:189-192；kernel/fork.c:116,136-148,52,84；kernel/exit.c:19-33；实跑：exit → logout → 空行 → child 4 died with code 0000（init/main.c:205 的格式串）；System.map release=0x8e48；slot2/pid4 与复用同一页 t=00fdb000 见 notes/2026-09-20-pid-vs-slot.md §3、§4#5、§5',
       regs: { CS: 8, DS: 16, ES: 16, SS: 16, FS: 23, GS: 23, EFLAGS: 0x202, ESP: null, EBP: null, EIP: 0x8099, EAX: 2 },
       phys: { upsert: [freePages(4)] },
-      procs: { upsert: [{ slot: 2, pid: 4, name: 'init 的副本（还没 execve）', state: 'UNINT', fd: '0=1=2=/dev/tty0（f_count 4）',
-        vm: { text: { start: 0, size: 0 }, data: { start: 0, size: 0 }, bss: { start: 0, size: 0 },
-              heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } }, pages: [] }] },
+      procs: { upsert: [{ slot: 2, pid: 4, name: 'init 的副本（还没 execve）', state: 'UNINT', fd: '0=1=2=/dev/tty0（继承父进程的描述符）',
+        vm: L011.kernelVM, pages: [] }] },
       current: 1
     },
     {
@@ -422,7 +423,7 @@
       why: "登录 shell 执行 /etc/profile，切换到 HOME 并打印提示符。这里按已执行首条指令的阶段展示正文首页和参数页，其他映射未展示。",
       cite: 'init/main.c:200-204；fs/exec.c:11-17,321（demand loading + executable）；include/asm/system.h:1-14（iret 帧）；mm/memory.c:366-398（do_no_page）,197-219（put_page）；fs/buffer.c:299（bread_page）；镜像 /etc/profile inode 82、zone 3520、147B 全文只读实测；实跑屏幕 L8 = [/usr/root]# （含尾空格）；System.map do_no_page=0xa1f2 bmap=0xb710',
       regs: { CS: 15, SS: 23, DS: 23, ES: 23, FS: 23, GS: 23, EIP: null, ESP: null, EAX: null },
-      vga: { put: '\r\n[/usr/root]#' },
+      vga: { put: '\r\n[/usr/root]# ' },
       procs: { upsert: [{slot: 2, pid: 4, name: '/bin/sh（登录 shell）', state: 'RUN', tty: 0, leader: 1,
         fd: 'tty0 ×3', vm: L011.shellVM, pages: L011.shellPages }] },
       current: 2

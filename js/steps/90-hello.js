@@ -76,20 +76,16 @@
       regs: { CS: 8, DS: 16, ES: 16, SS: 16, FS: 23, GS: 23, EFLAGS: 0x202, ESP: null, EBP: null, EIP: 0x7862, EAX: 2, EBX: null, ECX: null, EDX: null, ESI: null, EDI: null, CR0: 0x80000003, CR3: 0 },
       phys: { upsert: L011.kernelMemAt(6) },
       procs: { upsert: [
-        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（for(;;) pause()）', vm: { text: { start: 0, size: 0 }, data: { start: 0, size: 0 },
-            bss: { start: 0, size: 0 }, heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } }, pages: [] },
-        { slot: 1, pid: 1, name: 'init', state: 'WAIT（睡在 wait 队列，等 shell 退出）', fd: 'tty0 ×3',
-          vm: { text: { start: 0x00000, size: 0x1EAC4 }, data: { start: 0x1EAC4, size: 0x22F50 - 0x1EAC4 },
-            bss: { start: 0x22F50, size: 0 }, heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } }, pages: [] },
+        { slot: 0, pid: 0, name: 'idle (task[0])', state: 'RUN（for(;;) pause()）', vm: L011.kernelVM, pages: [] },
+        { slot: 1, pid: 1, name: 'init', state: 'WAIT（睡在 wait 队列，等 shell 退出）', fd: '0=1=2=/dev/tty0', tty: -1, leader: 0,
+          vm: L011.kernelVM, pages: [] },
         { slot: 3, pid: 3, name: '/etc/update（后台作业）', state: 'INT（实测 state=1、father=1、tty=-1）',
-          fd: '0=/etc/rc · 1=2=/dev/tty0（rc shell 死后那张 struct file 还在，f_count=1）',
+          fd: '0=/etc/rc · 1=2=/dev/tty0（继承自 rc shell）',
           vm: { text: { start: 0, size: 0 }, data: { start: 0, size: 0 }, bss: { start: 0, size: 0 },
                 heap: { start: 0, size: 0 }, stack: { top: 0x04000000, size: 4096 } }, pages: [] },
         { slot: 2, pid: 4, tty: 0, leader: 1, name: '/bin/sh（登录 shell）', state: 'RUN（刚 read 回一行 "hello"）',
           fd: 'tty0 ×3（同一张 filp）· 实测 tty=0、pgrp=sess=4',
-          vm: { text: { start: 0, size: 0x41000 }, data: { start: 0x41000, size: 0x4000 },
-                bss: { start: 0x45000, size: 0x1bb8 }, heap: { start: 0x46bb8, size: 0 },
-                stack: { top: 0x04000000, size: 4096 } },
+          vm: L011.shellVM,
           pages: SH_PAGES }
       ] },
       current: 2,
@@ -130,9 +126,7 @@
       cite: 'kernel/fork.c:82；include/linux/sched.h:90,100-106（start_code/end_code/…、pwd/root/executable、close_on_exec、filp[NR_OPEN]、ldt[3]）；include/asm/system.h:16-20（get_base/set_base）；slot/pid 双标见文件头第 5 条',
       procs: { upsert: [
         { slot: 4, pid: 6, name: '/bin/sh（fork 出来的孪生 · 还没 execve）', state: 'UNINT',
-          vm: { text: { start: 0, size: 0x41000 }, data: { start: 0x41000, size: 0x4000 },
-                bss: { start: 0x45000, size: 0x1bb8 }, heap: { start: 0x46bb8, size: 0 },
-                stack: { top: 0x04000000, size: 4096 } }, pages: [] }
+          vm: L011.shellVM, pages: [] }
       ] },
       current: 2
     },
@@ -151,9 +145,7 @@
       why: "子进程第一次被调度时，CPU 从 TSS 恢复寄存器。父进程从系统调用取得子进程 PID，子进程则从保存的用户现场取得 0。",
       cite: 'kernel/fork.c:93-98,69-72（形参顺序就是 system_call.s 压栈的顺序）、:133（return last_pid）；include/linux/sched.h:53-78（struct tss_struct 全文）；include/linux/sched.h:130（INIT_TASK 里 tss.esp0 同式）；include/asm/system.h:1-14（iret 降 CPL）',
       procs: { upsert: [{ slot: 4, pid: 6, name: '/bin/sh（fork 出来的孪生 · 还没 execve）', state: 'UNINT', fd: '继承父的 filp[]',
-        vm: { text: { start: 0, size: 0x41000 }, data: { start: 0x41000, size: 0x4000 },
-              bss: { start: 0x45000, size: 0x1bb8 }, heap: { start: 0x46bb8, size: 0 },
-              stack: { top: 0x04000000, size: 4096 } }, pages: [] }] }
+        vm: L011.shellVM, pages: [] }] }
     },
     {
       action: "填写其他寄存器和 LDT 选择子。",
@@ -163,9 +155,7 @@
       why: "段选择子只保留低 16 位。槽 4 的 TSS 和 LDT 选择子分别为 0x60、0x68。trace_bitmap 中调试陷阱位是 0。",
       cite: 'kernel/fork.c:99-113；include/linux/sched.h:155-158（FIRST_TSS_ENTRY=4、FIRST_LDT_ENTRY=5、_TSS(n)、_LDT(n)）；boot/head.s:236-240（GDT 前三项）；kernel/sched.c:392-394（同样按"两项一任务"清空 GDT）；实测 tss.ldt=104=_LDT(4) 见 notes/2026-09-20-pid-vs-slot.md §3、§4#1',
       procs: { upsert: [{ slot: 4, pid: 6, name: '/bin/sh（fork 出来的孪生 · 还没 execve）', state: 'UNINT', fd: '继承父的 filp[]',
-        vm: { text: { start: 0, size: 0x41000 }, data: { start: 0x41000, size: 0x4000 },
-              bss: { start: 0x45000, size: 0x1bb8 }, heap: { start: 0x46bb8, size: 0 },
-              stack: { top: 0x04000000, size: 4096 } }, pages: [] }] }
+        vm: L011.shellVM, pages: [] }] }
     },
     {
       action: "检查是否需要保存浮点协处理器状态。",

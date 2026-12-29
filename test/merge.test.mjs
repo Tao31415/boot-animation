@@ -149,3 +149,10 @@ test('emptyState 给全 25 行空缓冲与默认值', () => {
   assert.deepEqual(s.procs, []);
   assert.equal(s.mode, 'real');
 });
+
+test('carriage return overwrites existing VGA cells without shifting the tail', () => {
+  const s = buildState([A1, { no: 1, vga: { put: 'abcdef\rXY' } }], 1);
+  assert.equal(s.vga.lines[0], 'XYcdef');
+  assert.deepEqual(s.vga.cursor, { row: 0, col: 2 });
+  assert.equal(s.vga.out, 8);
+});

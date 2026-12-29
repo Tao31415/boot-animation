@@ -64,11 +64,17 @@
       label: '连续空闲页框（示意，高端向下）' + (holes ? '，上方另有 ' + holes + ' 个空闲页' : ''),
       from: 'mm/memory.c:63–83 · 只模拟讲解涉及的分配' };
   };
+  // user_stack lives inside .bss. It is not a separate area above a heap.
+  L011.kernelVM = {
+    text: { start: 0, size: 0x1b000 },
+    data: { start: 0x1b000, size: 0x1eaa1 - 0x1b000 },
+    bss: { start: 0x1eaa1, size: 0x22f50 - 0x1eaa1 },
+    stack: { top: 0x21e80, size: 4096 }
+  };
   L011.INITIAL_TASK = { upsert: [{ pid: 0, name: 'init_task', state: 'RUN',
-        vm: { text: { start: 0x00000, size: 0x1B000 }, data: { start: 0x1B000, size: 0x1EAA1 - 0x1B000 },
-              bss: { start: 0x1EAA1, size: 0x22F50 - 0x1EAA1 }, heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } },
-        pages: [{ l: 0, pte: 0x00000007, pa: 0x00000, perm: 'rw-' },
-                { l: 0x21, pte: 0x00021007, pa: 0x21000, perm: 'rw-' }] }] };
+    vm: L011.kernelVM,
+    pages: [{ l: 0, pte: 0x00000007, pa: 0, use: '低端页' },
+            { l: 0x21, pte: 0x00021007, pa: 0x21000, use: '栈所在页' }] }] };
 
   L011.KERNEL_MEM = [
     { name: 'kernel-text', start: 0x00000, size: 0x1B000, color: 'sys',

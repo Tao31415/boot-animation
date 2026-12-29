@@ -146,7 +146,7 @@
     if (ch === '\r') { v.cursor.col = 0; return; }      // 0.11 的 printk 串里大量用 "\n\r"
     if (v.cursor.col >= COLS) enterLine(v);
     var row = v.cursor.row;
-    v.lines[row] = (v.lines[row].slice(0, v.cursor.col) + ch + v.lines[row].slice(v.cursor.col)).slice(0, COLS);
+    v.lines[row] = (v.lines[row].slice(0, v.cursor.col) + ch + v.lines[row].slice(v.cursor.col + 1)).slice(0, COLS);
     v.cursor.col++;
     v.out++;
   }

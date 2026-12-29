@@ -76,9 +76,9 @@ window.L011_FACTS = {
    {
     "name": "数据区 61341 块",
     "blockFrom": 659,
-    "blockTo": 62000,
+    "blockTo": 61999,
     "off": 675840,
-    "bytes": 62828544,
+    "bytes": 62813184,
     "note": "所有文件内容，含 /Image"
    }
   ]

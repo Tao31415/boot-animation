@@ -51,7 +51,7 @@
     var frames = L011.STEPS || [];
 
     // V1 连续性 + 每阶段一个锚点且是首帧
-    assert(frames.length >= 40, 'V1 帧数 ' + frames.length + '，骨架至少 40');
+    assert(frames.length === 320, 'V1 帧数 ' + frames.length + '，应为 320');
     var anchors = {}, lastNo = -1;
     for (var i = 0; i < frames.length; i++) {
       assert(frames[i].no === i, 'V1 帧 ' + i + ' 的 no=' + frames[i].no + '，必须等于下标');
@@ -60,38 +60,44 @@
       var ph = frames[i].phase;
       assert(!!L011.phaseOf(ph), 'V1 帧 ' + i + ' 的 phase=' + ph + ' 不在 phases.js 里');
       if (frames[i].anchor) {
-        assert(!anchors[ph], 'V1 阶段 ' + ph + ' 有第二个锚点（帧 ' + i + '）');
+        assert(anchors[ph] === undefined, 'V1 阶段 ' + ph + ' 有第二个锚点（帧 ' + i + '）');
         anchors[ph] = i;
       }
     }
-    Object.keys(anchors).forEach(function (k) {
+    L011.PHASES.forEach(function (phase) {
+      var k = phase.key;
       var first = frames.findIndex(function (f) { return f.phase === k; });
       assert(first === anchors[k], 'V1 阶段 ' + k + ' 的锚点不在该阶段第一帧');
     });
     var seenPhase = [], order = [];
     frames.forEach(function (f) { if (seenPhase.indexOf(f.phase) < 0) { seenPhase.push(f.phase); order.push(f.phase); } else { assert(f.phase === seenPhase[seenPhase.length - 1], 'V1 阶段 ' + f.phase + ' 被打断（帧序不连续）'); } });
     var wantOrder = L011.PHASES.map(function (p) { return p.key; });
-    assert(order.join(',') === wantOrder.slice(0, order.length).join(','), 'V1 阶段顺序与 phases.js 不符：' + order.join(','));
+    assert(order.join(',') === wantOrder.join(','), 'V1 阶段顺序与 phases.js 不符：' + order.join(','));
 
     // V2 源码行对得上
     for (i = 0; i < frames.length; i++) {
       var f = frames[i], src = f.src || {};
       var S = SOURCES[src.file];
-      if (!S) { assert(/^hdc:/.test(src.file || ''), 'V2 帧 ' + f.no + ' 引用了不存在的源码文件 ' + src.file); continue; }
+      if (!S) { assert(false, 'V2 帧 ' + f.no + ' 引用了不存在的源码文件 ' + src.file); continue; }
       var line = S.lines[(src.line || 1) - S.firstLine];
       assert(line !== undefined, 'V2 帧 ' + f.no + '：' + src.file + ':' + src.line + ' 越界（文件只有 ' + S.lines.length + ' 行）');
       if (src.expect !== undefined && line !== undefined) {
         assert(codeOf(src.file, line) === String(src.expect).replace(/\s+/g, ' ').trim(),
           'V2 帧 ' + f.no + '：' + src.file + ':' + src.line + ' 实得「' + codeOf(src.file, line) + '」期望「' + src.expect + '」');
       }
-      if (src.endLine !== undefined) assert(src.endLine >= src.line, 'V2 帧 ' + f.no + '：endLine < line');
+      if (src.endLine !== undefined) assert(src.endLine >= src.line && src.endLine < S.firstLine + S.lines.length,
+        'V2 帧 ' + f.no + '：源码结束行越界');
     }
 
-    // V3/V4/V5/V6/V7 需要全量状态
+    // Structural failures can make subsequent lookups unsafe.
+    if (failures.length) return report(frames, t0);
+    // Each state is rebuilt independently, then reused by read-only checks.
+    var states = frames.map(function (f) { return L011.buildState(frames, f.no); });
+    function at(n) { return states[n]; }
     var TOP = FACTS ? FACTS.mem.MEM_WINDOW_ALL : 0x1000000;
     var prevRegs = null;
     for (i = 0; i < frames.length; i++) {
-      var st = L011.buildState(frames, i);
+      var st = at(i);
       for (var a = 0; a < st.phys.length; a++) {
         var ra = st.phys[a];
         assert(ra.size > 0, 'V3 帧 ' + i + '：区域 ' + ra.name + ' size=' + ra.size);
@@ -121,8 +127,8 @@
     // V9 锚点不许"少写即删除"：上一帧还在的区域，要么这一帧还在，要么该锚点显式 drop 过
     for (i = 1; i < frames.length; i++) {
       if (!frames[i].anchor) continue;
-      var before = L011.buildState(frames, i - 1).phys.map(function (r) { return r.name; });
-      var after = L011.buildState(frames, i).phys.map(function (r) { return r.name; });
+      var before = at(i - 1).phys.map(function (r) { return r.name; });
+      var after = at(i).phys.map(function (r) { return r.name; });
       var dropped = (frames[i].phys && frames[i].phys.drop) || [];
       before.forEach(function (n) {
         assert(after.indexOf(n) >= 0 || dropped.indexOf(n) >= 0,
@@ -133,15 +139,19 @@
     // V5 磁盘帧的 block / lba 必须落在这颗盘实测过的布局里，且与所引 inode 的 zone 表对得上
     var D = FACTS && FACTS.disk, FS = FACTS && FACTS.fs;
     if (D && FS) {
+      var data = D.layout[D.layout.length - 1];
+      assert(data.blockTo === FACTS.superblock.s_nzones - 1 &&
+        data.bytes === (data.blockTo - data.blockFrom + 1) * D.blockSize &&
+        data.off + data.bytes <= D.bytes, 'V5 MINIX 数据区边界错误');
       var recs = {};
       [['rootInode', FACTS.rootInode], ['imageInode', FACTS.imageInode], ['shInode', FACTS.shInode],
         ['binDir', FACTS.binDir && FACTS.binDir.inode]].forEach(function (e) { if (e[1]) recs[e[1].ino] = e[1]; });
       if (FACTS.helloExec) recs[FACTS.helloExec.inode.ino] = FACTS.helloExec.inode;
       var treeZone = {};
       (FACTS.tree || []).forEach(function (e) { (treeZone[e.ino] || (treeZone[e.ino] = [])).push(e.zone0); });
-      var metaLo = 1, metaHi = 1 + 3 + 8 + (FACTS.fs.inodeBlocks || 646) - 1;   // 超级块 + imap + zmap + inode 表
+      var metaLo = 1, metaHi = data.blockFrom - 1;   // 超级块 + imap + zmap + inode 表
       for (i = 0; i < frames.length; i++) {
-        var dd = L011.buildState(frames, i).disk;
+        var dd = at(i).disk;
         if (!dd) continue;
         if (dd.op === 'bios' && [0, 8, 0x15].includes(dd.ah)) {
           assert(['to','lba','count','chs','sector'].every(function (key) { return !(key in dd); }), 'V5 非传输操作带地址 ' + i);
@@ -151,12 +161,13 @@
           assert(c && dd.sector === dd.lba + 1 && dd.sector === (c[0] * 2 + c[1]) * 18 + c[2], 'V5 软盘 CHS/LBA ' + i);
         }
         if (dd.op === 'buffer') assert(dd.dev === undefined && dd.kernelDev === 0x0301, 'V5 内核设备号 ' + i);
-        if (dd.lba !== undefined) assert(dd.lba * 512 + 512 <= D.bytes,
+        if (dd.lba !== undefined && dd.dev !== 0) assert(Number.isInteger(dd.lba) && dd.lba >= 0 &&
+          (dd.lba + (dd.count ?? 1)) * D.sectorSize <= D.bytes,
           'V5 帧 ' + i + '：lba ' + dd.lba + ' 换算出的偏移出了这颗盘（' + D.bytes + 'B）');
         if (dd.block === undefined) continue;
         var bk = dd.block;
         assert(dd.lba === 2 + 2 * bk, 'V5 分区块与 LBA 不符 ' + i);
-        assert(bk >= 0 && 0x400 + (bk + 1) * 1024 <= D.bytes, 'V5 帧 ' + i + '：block ' + bk + ' 越界');
+        assert(Number.isInteger(bk) && bk >= 0 && bk + Math.ceil((dd.count ?? 2) / 2) <= FACTS.superblock.s_nzones, 'V5 帧 ' + i + '：block ' + bk + ' 越界');
         var ok = (bk >= metaLo && bk <= metaHi);
         var rec = dd.inode !== undefined ? recs[dd.inode] : null;
         if (!ok && rec) {
@@ -170,7 +181,6 @@
     }
 
     // V6 关键实值抽查
-    function at(n) { return L011.buildState(frames, n); }
     assert(at(0).regs.CS === 0x07c0 && at(0).regs.IP === 0, 'V6 帧 0：应为 CS=0x7C0 IP=0');
     var stk = frames.map(function (f) { return f.no; }).filter(function (n) {
       var r = at(n).regs; return r.SS === 0x9000 && r.SP === 0xff00;
@@ -206,6 +216,8 @@
     assert(last.vga.lines[8] === '[/usr/root]# hello' && last.vga.lines[9] === 'Hello, world!' &&
       last.vga.cursor.row === 10 && last.vga.cursor.col === 0, 'V6 末屏命令、输出或换行位置不符');
     assert(JSON.stringify(at(279).vga) === JSON.stringify(at(280).vga), 'V6 hello 锚点丢失命令或光标');
+    assert(at(263).vga.lines[8] === '[/usr/root]# ' && at(268).vga.cursor.col === 13 &&
+      at(269).vga.out - at(268).vga.out === 3, 'V6 提示符与键盘回显边界错误');
     var scr = last.vga.lines.join('\n');
     ['Loading system ...', 'Partition table ok.', '39065/62000 free blocks', '19520/20666 free inodes',
       '3450 buffers = 3532800 bytes buffer space', 'Free mem: 12582912 bytes', ' Ok.', '[/usr/root]#',
@@ -219,7 +231,7 @@
     //   (a) 顶栏 mode 与 CR0 的 PE/PG 位必须一致 —— 锚点漏写 mode 会静默退回实模式（merge.js 对锚点是整体快照）；
     //   (b) current 是 task[] 槽位号（fork.c:136-148），必须能在 procs 里查到（proc 以 slot 为主键，老帧退回 pid）。
     for (i = 0; i < frames.length; i++) {
-      var st2 = L011.buildState(frames, i), cr0 = st2.regs.CR0;
+      var st2 = at(i), cr0 = st2.regs.CR0;
       if (cr0 !== undefined) {
         var want = (cr0 & 0x80000000) ? 'prot+pg' : ((cr0 & 1) ? 'prot' : 'real');
         assert(st2.mode === want, 'V10 帧 ' + i + '：CR0=0x' + (cr0 >>> 0).toString(16) +
@@ -242,20 +254,23 @@
 
     var fault = at(315);
     var hello = at(317).procs.find(function (p) { return p.pid === 6; });
-    assert(fault.regs.CR2 === fault.current * 0x4000000 + fault.savedUser.EIP &&
+    assert(fault.savedUser && fault.regs.CR2 === fault.current * 0x4000000 + fault.savedUser.EIP &&
       fault.regs.CR2 >>> 22 === 64, 'V6 缺页线性地址或目录项错误');
     assert(hello && hello.pages.some(function (p) { return p.l === 0 && p.pte === (p.pa | 7); }),
       'V6 正文首页没有正确挂回');
 
-    // V8 性能
-    for (i = 0; i < frames.length; i++) L011.buildState(frames, i);
+    return report(frames, t0);
+  }
+
+  function report(frames, t0) {
+    // V8 includes one complete independent replay and all assertions.
     var ms = Date.now() - t0;
     assert(ms < 900, 'V8 ' + frames.length + ' 帧全量重放耗时 ' + ms + 'ms，超过 900ms 预算');
 
     var msg = 'L011 verify: ' + frames.length + ' 帧 · 10 组断言 · ' + failures.length + ' 项失败（' + ms + 'ms）';
     if (failures.length) {
       failures.forEach(function (x) { (console.error || console.log)(' ✗ ' + x); });
-      console[msg ? 'error' : 'log'](msg);
+      console.error(msg);
     } else console.log('✓ ' + msg);
     L011.verify = { failures: failures, frames: frames.length, ms: ms };
     return failures;

@@ -187,3 +187,89 @@ test('animation keys describe real mode and page transitions', () => {
   assert.deepEqual(at(48).transfer, {from:0x7c00,to:0x90000,bytes:512});
   for (let n=84;n<=91;n++) assert.deepEqual(at(n).transfer, {from:(n-83)*65536,to:(n-84)*65536,bytes:65536});
 });
+
+test('init and its children inherit the boot address space until exec', () => {
+  const vm = current(at(172)).vm;
+  for (let n = 172; n < 320; n++) {
+    for (const p of at(n).procs) {
+      if (p.pid <= 1 || (p.pid === 2 && n < 253) || (p.pid === 4 && n < 263)) {
+        assert.deepEqual(p.vm, vm, 'step ' + n + ' pid ' + p.pid);
+      }
+    }
+  }
+  assert.equal(current(at(253)).vm, null);
+  assert.deepEqual(current(at(254)).vm, L.shellVM);
+  assert.equal(vm.bss.start + vm.bss.size, 0x22f50);
+  assert.equal(vm.stack.top - vm.stack.size, 0x20e80);
+  const [parent, child] = at(221).procs;
+  assert.equal(at(221).src.file, 'mm/memory.c');
+  assert.equal(at(221).src.line, 177);
+  for (const page of child.pages) {
+    const original = parent.pages.find(p => p.l === page.l);
+    assert.equal(original.pte & 2, 2);
+    assert.equal(page.pte, original.pte & ~2);
+  }
+});
+
+test('the shell writes the entire prompt before keyboard echo begins', () => {
+  for (let n = 263; n < 269; n++) {
+    assert.equal(at(n).vga.lines[8], '[/usr/root]# ');
+    assert.deepEqual(at(n).vga.cursor, { row: 8, col: 13 });
+  }
+  assert.equal(at(269).vga.out - at(268).vga.out, 3);
+  assert.equal(at(269).vga.lines[8], '[/usr/root]# hel');
+  assert.equal(at(271).vga.out, 170);
+});
+
+test('idle does not keep read arguments from the waiting shell', () => {
+  for (let n = 267; n <= 272; n++) {
+    assert.equal(at(n).current, 0);
+    assert.equal(at(n).regs.ECX, null);
+    assert.equal(at(n).regs.EDX, null);
+  }
+  assert.equal(at(273).regs.ECX, at(264).regs.ECX);
+  assert.equal(at(273).regs.EDX, at(264).regs.EDX);
+});
+
+test('the MINIX data range ends before s_nzones, excluding trailing partition space', () => {
+  const {disk, superblock} = L.FACTS;
+  const data = disk.layout.at(-1);
+  assert.equal(data.blockTo, superblock.s_nzones - 1);
+  for (const part of disk.layout.filter(p => p.blockFrom != null)) {
+    assert.equal(part.off, disk.partLbaStart * disk.sectorSize + part.blockFrom * disk.blockSize);
+    assert.equal(part.bytes, (part.blockTo - part.blockFrom + 1) * disk.blockSize);
+  }
+  assert.equal(disk.bytes - data.off - data.bytes, 15 * disk.blockSize);
+});
+
+test('init acquires its descriptors one at a time and keeps them through both shells', () => {
+  const init = n => at(n).procs.find(p => p.pid === 1);
+  assert.equal(at(230).src.line, 172);
+  assert.doesNotMatch(init(232).fd, /tty0/);
+  assert.equal(init(233).fd, '0=/dev/tty0');
+  assert.match(init(234).fd, /^0=1=\/dev\/tty0/);
+  for (const n of [235,239,258,263,264,280,319]) {
+    assert.match(init(n).fd, /^0=1=2=\/dev\/tty0/, 'step ' + n);
+    assert.equal(init(n).tty, -1);
+  }
+});
+
+test('verification catches invalid anchors, missing sources, and end lines past EOF', t => {
+  t.mock.method(console, 'error', () => {});
+  const frames = L.STEPS;
+  try {
+    L.STEPS = frames.map(f => ({ ...f, src: { ...f.src } }));
+    L.STEPS[1].anchor = true;
+    L.STEPS[18].anchor = false;
+    L.STEPS[19].src.file = 'hdc:unknown.asm';
+    L.STEPS[200].src.endLine = 100000;
+    const errors = L.runVerify().join('\n');
+    assert.match(errors, /mbr.*第二个锚点/);
+    assert.match(errors, /shoelace.*锚点/);
+    assert.match(errors, /hdc:unknown/);
+    assert.match(errors, /200.*结束行/);
+  } finally {
+    L.STEPS = frames;
+    assert.deepEqual(L.runVerify(), []);
+  }
+});
