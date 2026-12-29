@@ -2,6 +2,12 @@
 
 从引导扇区到 `Hello, world!`，共 10 个阶段、320 步。双击 [index.html](index.html) 即可离线阅读。网页只使用本地 HTML、CSS 和普通 JavaScript，无需安装 Node 或启动服务器。
 
+## 项目结构
+
+- [index.html](index.html)、[css/](css/) 和 [js/](js/) 组成离线播放器。[js/steps/](js/steps/) 存放阶段帧，[js/data/](js/data/) 存放内置资料和共享定义。
+- [tools/](tools/) 和 [test/](test/) 提供生成器、帧校验、单元测试和浏览器回归。[Makefile](Makefile) 汇总常用命令。
+- [panim/](panim/) 用同一份帧表驱动原生播放器。[交接记录](HANDOFF.md) 与[修复计划](docs/superpowers/plans/2026-12-29-linux011-boot-repair.md) 记录验证结果和证据限制。
+
 ## 从哪里开始
 
 - [第 0 步 · 硬盘镜像导读](index.html#step=0) 讲解 hdc 的 MBR、Shoelace 和 MINIX 文件布局。第 19 步的 BIOS 参数、第 37 步的末块位置和第 38 步的复制路径缺少直接证据。0x7C00–0x7DFF 覆盖范围包含 0x7CA9 的远调用，图中保留原内容。
@@ -24,6 +30,8 @@
 
 说明区默认显示当前动作，点击“详细讲解与出处”可展开。拖动分隔条或聚焦后按 ↑、↓ 调整高度，双击复位。源码和说明分别滚动。4×、跳步、倒退和系统偏好减少动态效果时，VGA 直接显示完整文本。
 
+超出范围的步号会修正到最近的端点，格式错误的步号返回第 0 步。浏览器后退时不会多停留在修正前的地址。调整说明高度后当前源码行仍保持可见。
+
 ### 旧链接和新事件
 
 第 210–226 步调整了同阶段内的讲解顺序，链接与总步数均保留。
@@ -35,15 +43,18 @@
 | 210–212 | 224–226 | 父进程 pause 与调度，空闲回退只作为条件说明 |
 | 227 | 227 | task[1] 恢复用户现场，EAX 为 0 |
 
-[第 279 步](index.html#step=279) 与 [第 280 步](index.html#step=280) 保持相同的命令和光标。[第 315 步](index.html#step=315) 的入口偏移为 0，线性地址为 0x10000000。[第 317 步](index.html#step=317) 显示新写入的正文页和已有参数页。
+[第 221 步](index.html#step=221) 对照低端页的写权限。父任务保留可写映射，子任务接收只读映射。初始用户栈是内核 bss 中的数组。第 253 步拆除旧映射，第 254 步才挂回参数页。
+
+[第 263 步](index.html#step=263) 的提示符已含结尾空格，光标位于第 13 列（从 0 起）。第 269 步只回显 `hel`。[第 279 步](index.html#step=279) 与 [第 280 步](index.html#step=280) 保持相同的命令和光标。[第 315 步](index.html#step=315) 的入口偏移为 0，线性地址为 0x10000000。[第 317 步](index.html#step=317) 显示新写入的正文页和已有参数页。
 
 ## 验证与数据维护
 
-在项目根目录运行以下检查。自检按当前 index.html 的脚本顺序构造 320 个状态，验证源码行、区域、磁盘、任务、末屏等约束。浏览器也会在加载时把自检结果写入控制台。
+在项目根目录运行 `make test`，它会执行帧表自检、全部 Node 测试，并核对原生帧是否与网页同步。网页无需编译，`make build` 只做自检。也可单独执行下列命令。自检按当前 index.html 的脚本顺序构造 320 个状态，验证源码行、区域、磁盘、任务、末屏等约束。浏览器也会在加载时把自检结果写入控制台。
 
 ```sh
 node tools/check.mjs
-node --test test/merge.test.mjs test/boot-flow.test.mjs
+node --test test/*.test.mjs
+node panim/tools/gen-frames.mjs --check
 git diff --check
 ```
 
@@ -60,19 +71,19 @@ node tools/review.mjs http://127.0.0.1:8127/
 
 帧数据在 `js/steps/`，阶段首帧为完整锚点，其他帧只写增量。`action` 是可选短说明，`what`、`why` 和 `cite` 保留详情，每个推演步骤单独注明依据。磁盘操作用 `op` 开始一条新记录，省略 `op` 则修补同一条记录，`disk: 'clear'` 清除记录。进程按 PID 更新，`current` 保存任务槽，页映射按槽与逻辑页号比较。
 
-生成物不可手改。有配套镜像和源码树时运行 `node tools/extract-disk-facts.mjs` 和 `node tools/extract-sources.mjs`。原始输入缺失时，`node tools/extract-sources.mjs --from-bundle` 仅复用现有内置源码并比对记录字节与偏移，重新生成反汇编注释，不能用于证明与原盘一致。本轮未重新生成 facts.js。
+生成物不可手改。有配套镜像和源码树时运行 `node tools/extract-disk-facts.mjs` 和 `node tools/extract-sources.mjs`。原始输入缺失时，`node tools/extract-sources.mjs --from-bundle` 仅复用现有内置源码并比对记录字节与偏移，重新生成反汇编注释，不能用于证明与原盘一致。`node tools/extract-disk-facts.mjs --from-bundle` 只重算数据区范围。按内置记录，MINIX 按块号 659–61999 取 61341 块，文件系统末端到分区末端还剩 15 KiB。两种离线重算都不会重新验证原盘。
 
-## panim 版（MVP 三面板）
+## panim 原生版
 
-`panim/` 子目录把这同一份 JS 帧表接到 panim 引擎上，做成数据驱动的步进动画（每 0.7s 一帧），用 raylib 画源码/寄存器、说明、VGA 三块面板，中文自动折行。JS 帧表仍是唯一真源，`panim/tools/gen-frames.mjs` 把它烘焙成 C 数据 `panim/src/frames.h`，改帧后重跑 `make -C panim gen`。
+原生版显示源码位置、任务和寄存器、讲解与出处、VGA 屏幕。物理内存、进程虚存和磁盘视图仍从网页查看。默认每步 0.7 秒，中文字体子集随项目提供。构建需上级工程中的 panim 引擎、raylib，运行和渲染测试需图形会话。依赖路径、键盘操作和字体重建见 [panim/README.md](panim/README.md)。
 
 ```sh
-make -C panim build    # 编译引擎 + 插件（复用 src/gui 的 raylib，不装额外工具）
-make -C panim run      # 交互预览
-make -C panim test     # 冒烟测试
+make -C panim gen         # 修改帧表或原生界面文字后重新导出
+make native               # 编译引擎和插件
+make -C panim run         # 交互预览
+make test-native          # 同步检查、逐帧渲染和引擎冒烟
+make clean                # 清理原生构建产物和测试目录
 ```
-
-当前是 MVP：只移植 3 个核心面板，`phys`/`procs`/`pages`/`disk` 数据未导出；`R` 渲染 mp4 因 320 帧 × 0.7s 的时长而极慢。中文字体经 `panim/tools/subset-font.py` 裁剪到 568KB（繁体 NotoSansTC 缺简体字形，故改用系统简体字体裁剪）。详见 [`panim/README.md`](panim/README.md)。
 
 ## 项目已有的模拟器与镜像记录
 
@@ -107,4 +118,4 @@ make -C panim test     # 冒烟测试
 - 第 38 步的复制假设缺少指令或运行轨迹，不能据此连接两条路径。
 - 第 60 步假设软盘每道 18 扇区。第 66–69 步的轮次依此演示，CHS 的扇区号从 1 起，LBA 从 0 起。
 - ash 内部的程序计数器、实际环境字符串、PID 5 的来源和逐页物理分配均未核实。仅展示教学涉及的映射。
-- 本次只验证桌面 Chromium 网页与临时目录中的原生帧导出。原生版要同步更新须另行执行 `make -C panim gen`。
+- 本次验证覆盖桌面 Chromium 的本地文件与回环 HTTP、macOS 原生编译和逐帧渲染。未实跑其他浏览器、Linux 原生程序或 FFmpeg 视频导出。

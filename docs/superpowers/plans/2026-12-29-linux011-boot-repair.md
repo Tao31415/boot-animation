@@ -254,7 +254,7 @@ git diff --check
 
 ## 五、修复后验收记录
 
-2026-12-29，基线 `7366797`，Chromium 160.0.8195.19，Node 26.15.0。原报告保持原样。以下结果来自修改后的工作区，未提交。
+2026-12-29，基线 `7366797`，Chromium 160.0.8195.19，Node 26.15.0。原报告保持原样。以下为 S0–S8 完成时的工作区结果，后续以 `7fed89d` 提交。后续修复和复测见[交接记录](../../../HANDOFF.md)。
 
 | 条目 | 结论 | 验证内容 |
 |---|---|---|
@@ -295,4 +295,4 @@ git diff --check
 
 在项目根目录运行 `node tools/check.mjs`、`node --test test/merge.test.mjs`、`node --test test/boot-flow.test.mjs`、`git diff --check`。实际为 320 帧、10 组自检无失败，单测 15/15 和 13/13，差异检查无输出。安装开发用 Playwright 和 Chromium 后，使用 `node tools/review.mjs --screenshots`，再以 `node tools/review.mjs http://127.0.0.1:38128/` 检查已启动的本机服务。
 
-原生导出脚本连同 plug.c 在临时副本内生成 320 帧，未改仓库中的 frames.h，未编译或运行原生版。生成器通过 `--from-bundle` 保留原有 C 与汇编源码，只有两个 hdc 反汇编条目的注解变化。原始输入缺失，不能重新验证运行轨迹、真实软盘参数或物理页号。
+S8 验收时，原生导出脚本连同 plug.c 在临时副本内生成 320 帧，未改仓库中的 frames.h，未编译或运行原生版。生成器通过 `--from-bundle` 保留原有 C 与汇编源码，只有两个 hdc 反汇编条目的注解变化。原始输入缺失，不能重新验证运行轨迹、真实软盘参数或物理页号。
