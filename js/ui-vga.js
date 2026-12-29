@@ -9,9 +9,7 @@
   var L011 = window.L011 = window.L011 || {};
 
   var ROWS = 25, COLS = 80;
-  var CHAR_MS = 12;                       // 每字符 12ms；4× 速度时跳过动画
-  var reduceMotion = typeof matchMedia === 'function' &&
-    matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   // 把 25 行文本展平成"非空格子"的读序列表
   function cellsOf(lines) {
@@ -33,6 +31,8 @@
 
     mount: function (box) {
       this.box = box;
+      var self = this;
+      motion.addEventListener('change', function () { if (motion.matches) self.finish(); });
       box.innerHTML = '';
       var grid = document.createElement('div');
       grid.className = 'vga-grid';
@@ -49,53 +49,59 @@
 
     at: function (row, col) { return this.cells[row * COLS + col]; },
 
-    clearAll: function () {
-      for (var i = 0; i < this.cells.length; i++) this.cells[i].textContent = '';
-    },
-
-    paint: function (state, upTo) {
-      var list = cellsOf(state.vga.lines), i;
-      this.clearAll();
-      for (i = 0; i < (upTo === undefined ? list.length : upTo); i++) {
-        this.at(list[i].row, list[i].col).textContent = list[i].ch;
-      }
-      this.shown = list.slice(0, upTo === undefined ? list.length : upTo);
-      this.cursor(upTo === undefined || upTo >= list.length ? state.vga.cursor : list[upTo]);
-      return list;
-    },
-
     cursor: function (pos) {
-      for (var i = 0; i < this.cells.length; i++) this.cells[i].className = 'c';
-      var r = Math.min(ROWS - 1, pos.row), c = Math.min(COLS - 1, pos.col);
-      this.at(r, c).className = 'c cur';
+      var next = this.at(Math.min(ROWS - 1, pos.row), Math.min(COLS - 1, pos.col));
+      if (next === this.cursorCell) return;
+      if (this.cursorCell) this.cursorCell.classList.remove('cur');
+      next.classList.add('cur');
+      this.cursorCell = next;
     },
 
-    render: function (state, prev) {
-      if (!this.cells.length) return;
-      if (this.timer) { clearTimeout(this.timer); this.timer = null; }
-
-      var target = cellsOf(state.vga.lines);
-      var old = this.shown;
-      var animated = false;
-
-      if (!reduceMotion && L011.player.speed < 4 && target.length > old.length && old.length > 0) {
-        var isPrefix = true;
-        for (var i = 0; i < old.length; i++) { if (!same(old, i, target)) { isPrefix = false; break; } }
-        if (isPrefix) {
-          var self = this, k = old.length;
-          this.paint(state, k);
-          animated = true;
-          var step = function () {
-            self.at(target[k].row, target[k].col).textContent = target[k].ch;
-            self.shown = target.slice(0, k + 1);
-            k++;
-            if (k < target.length) { self.cursor(target[k]); self.timer = setTimeout(step, CHAR_MS); }
-            else { self.cursor(state.vga.cursor); self.timer = null; }
-          };
-          this.timer = setTimeout(step, CHAR_MS);
-        }
+    reveal: function (count) {
+      var target = this.target;
+      for (var i = this.shown.length; i < count; i++) {
+        var cell = target[i];
+        this.at(cell.row, cell.col).textContent = cell.ch;
+        this.shown.push(cell);
       }
-      if (!animated) this.paint(state);
+      this.cursor(target[count] || this.finalCursor);
+    },
+
+    finish: function () {
+      if (this.timer !== null) cancelAnimationFrame(this.timer);
+      this.timer = null;
+      if (this.target) this.reveal(this.target.length);
+    },
+
+    render: function (state, prev, budget) {
+      if (!this.cells.length) return;
+      this.finish();
+      var target = this.target = cellsOf(state.vga.lines);
+      this.finalCursor = state.vga.cursor;
+      var start = 0;
+      while (start < this.shown.length && start < target.length && same(this.shown, start, target)) start++;
+      var append = start === this.shown.length;
+      while (this.shown.length > start) {
+        var cell = this.shown.pop();
+        this.at(cell.row, cell.col).textContent = '';
+      }
+      var count = target.length - start;
+      if (!count || !append || !budget || motion.matches || L011.player.speed >= 4 ||
+          !prev || prev.no + 1 !== state.no || !L011.player.playing) {
+        this.finish();
+        return;
+      }
+
+      // Reserve the final quarter of the frame for reading the complete line.
+      var duration = Math.min(count * 20, budget * 0.72);
+      var began = performance.now(), self = this;
+      function draw(now) {
+        var elapsed = Math.max(0, now - began);
+        var visible = Math.min(count, Math.ceil(count * elapsed / duration));
+        self.reveal(start + visible);
+        self.timer = visible < count ? requestAnimationFrame(draw) : null;
+      }
+      this.timer = requestAnimationFrame(draw);
     },
 
     legend: function (state) {

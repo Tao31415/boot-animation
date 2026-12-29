@@ -4,7 +4,7 @@
   --bg-2: #21262d;
   --line: #30363d;
   --fg-0: #e6edf3;
-  --fg-1: #8b949e;
+  --fg-1: #abb8c7;
   --accent: #58a6ff;
   --hl: #e3b341;
   --hl-bg: rgba(227, 179, 65, .10);
@@ -27,5 +27,5 @@ html, body {
   color: var(--fg-0);
   font-family: var(--mono);
   font-size: 13px;
-  overflow: hidden;
+  overflow: auto;
 }

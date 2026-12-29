@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Linux 0.11 启动过程动画 · 加电 → Hello, world</title>
+<title>Linux 0.11 · 从引导扇区到 Hello, world!</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/theme.css">
 <link rel="stylesheet" href="css/layout.css">
 <link rel="stylesheet" href="css/panels.css">
@@ -11,20 +12,26 @@
 <nav class="pj-nav" aria-label="站点导航">
   <a href="../" title="返回 Tao 的笔记主页">← 返回笔记主页</a>
   <span>Linux 0.11 启动过程动画</span>
+  <a href="#step=0">硬盘镜像导读</a>
+  <a href="#step=42">直接看内核启动（软盘）</a>
+  <span id="path"></span>
 </nav>
 <div id="app">
   <div id="topbar">
     <div id="controls"></div>
     <div id="regs"></div>
   </div>
+  <nav id="code-tabs" class="tabbar" aria-label="启动阶段"></nav>
   <div id="main">
     <div id="left">
-      <div id="code-tabs" class="tabbar"></div>
+      <div id="source-title" class="tabbar"></div>
       <div id="code" class="view"></div>
+      <div id="resize-note" role="separator" tabindex="0" aria-label="调整说明高度" aria-orientation="horizontal"></div>
       <div id="note" class="detail"></div>
     </div>
     <div id="right">
-      <div id="view-tabs" class="tabbar"></div>
+      <div id="view-tabs" class="tabbar" aria-label="查看系统状态"></div>
+      <div id="event-strip" hidden></div>
       <div id="view" class="view"></div>
       <div id="legend" class="detail"></div>
     </div>

@@ -46,6 +46,7 @@
   }
 
   function run() {
+    failures.length = 0;
     var t0 = Date.now();
     var frames = L011.STEPS || [];
 
@@ -113,7 +114,8 @@
       assert(['verified', 'inferred'].indexOf(st.tag) >= 0, 'V7 帧 ' + i + '：tag=' + st.tag);
       assert(['real', 'prot', 'prot+pg'].indexOf(st.mode) >= 0, 'V7 帧 ' + i + '：mode=' + st.mode);
       assert(['low', 'all'].indexOf(st.memWindow) >= 0, 'V7 帧 ' + i + '：memWindow=' + st.memWindow);
-      if (st.tag === 'inferred' && i === frames.length - 1) assert(!!st.cite, 'V7 帧 ' + i + '：inferred 却没写 cite');
+      assert(['source', 'record', 'bytes', 'example'].includes(st.evidence), 'V7 证据分类 ' + i);
+      if (st.tag === 'inferred' || st.evidence === 'example') assert(!!st.cite.trim(), 'V7 帧 ' + i + '：inferred 却没写 cite');
     }
 
     // V9 锚点不许"少写即删除"：上一帧还在的区域，要么这一帧还在，要么该锚点显式 drop 过
@@ -141,10 +143,19 @@
       for (i = 0; i < frames.length; i++) {
         var dd = L011.buildState(frames, i).disk;
         if (!dd) continue;
+        if (dd.op === 'bios' && [0, 8, 0x15].includes(dd.ah)) {
+          assert(['to','lba','count','chs','sector'].every(function (key) { return !(key in dd); }), 'V5 非传输操作带地址 ' + i);
+        }
+        if (dd.dev === 0 && dd.ah === 2) {
+          var c = dd.chs;
+          assert(c && dd.sector === dd.lba + 1 && dd.sector === (c[0] * 2 + c[1]) * 18 + c[2], 'V5 软盘 CHS/LBA ' + i);
+        }
+        if (dd.op === 'buffer') assert(dd.dev === undefined && dd.kernelDev === 0x0301, 'V5 内核设备号 ' + i);
         if (dd.lba !== undefined) assert(dd.lba * 512 + 512 <= D.bytes,
           'V5 帧 ' + i + '：lba ' + dd.lba + ' 换算出的偏移出了这颗盘（' + D.bytes + 'B）');
         if (dd.block === undefined) continue;
         var bk = dd.block;
+        assert(dd.lba === 2 + 2 * bk, 'V5 分区块与 LBA 不符 ' + i);
         assert(bk >= 0 && 0x400 + (bk + 1) * 1024 <= D.bytes, 'V5 帧 ' + i + '：block ' + bk + ' 越界');
         var ok = (bk >= metaLo && bk <= metaHi);
         var rec = dd.inode !== undefined ? recs[dd.inode] : null;
@@ -192,6 +203,9 @@
         'V6 位图推导不再是实跑测到的 39065/62000 空闲块、19520/20666 空闲节点');
     }
     // 屏幕必须是实跑测到的那 9 行里的关键几句（少一行就是帧时序又错位了）
+    assert(last.vga.lines[8] === '[/usr/root]# hello' && last.vga.lines[9] === 'Hello, world!' &&
+      last.vga.cursor.row === 10 && last.vga.cursor.col === 0, 'V6 末屏命令、输出或换行位置不符');
+    assert(JSON.stringify(at(279).vga) === JSON.stringify(at(280).vga), 'V6 hello 锚点丢失命令或光标');
     var scr = last.vga.lines.join('\n');
     ['Loading system ...', 'Partition table ok.', '39065/62000 free blocks', '19520/20666 free inodes',
       '3450 buffers = 3532800 bytes buffer space', 'Free mem: 12582912 bytes', ' Ok.', '[/usr/root]#',
@@ -211,12 +225,27 @@
         assert(st2.mode === want, 'V10 帧 ' + i + '：CR0=0x' + (cr0 >>> 0).toString(16) +
           ' 应是 mode=' + want + '，实为 ' + st2.mode);
       }
-      if (st2.current !== null && st2.procs.length) {
-        var keys = st2.procs.map(function (p) { return p.slot === undefined ? p.pid : p.slot; });
+      if (st2.current !== null) {
+        var running = st2.procs.find(function (p) { return L011.slotOf(p) === st2.current; });
+        assert(!running || !/^UNINT/.test(running.state), 'V10 帧 ' + i + '：未就绪的子任务正在执行');
+        var keys = st2.procs.map(L011.slotOf);
+        assert(new Set(keys).size === keys.length, 'V10 帧 ' + i + '：重复槽位');
         assert(keys.indexOf(st2.current) >= 0,
           'V10 帧 ' + i + '：current=' + st2.current + ' 在 procs 的槽位表 [' + keys.join(',') + '] 里查不到');
       }
     }
+
+    var fork = frames.findIndex(function (f) { return f.src.file === 'init/main.c' && f.src.line === 138; });
+    var pause = frames.findIndex(function (f) { return f.src.file === 'init/main.c' && f.src.line === 148; });
+    assert(fork > 0 && fork < pause, 'V10 父进程应先 fork 再 pause');
+    assert(at(188).regs.EFLAGS === at(187).regs.EFLAGS && at(296).regs.EAX === 0, 'V10 回看或子任务现场错误');
+
+    var fault = at(315);
+    var hello = at(317).procs.find(function (p) { return p.pid === 6; });
+    assert(fault.regs.CR2 === fault.current * 0x4000000 + fault.savedUser.EIP &&
+      fault.regs.CR2 >>> 22 === 64, 'V6 缺页线性地址或目录项错误');
+    assert(hello && hello.pages.some(function (p) { return p.l === 0 && p.pte === (p.pa | 7); }),
+      'V6 正文首页没有正确挂回');
 
     // V8 性能
     for (i = 0; i < frames.length; i++) L011.buildState(frames, i);

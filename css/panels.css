@@ -4,10 +4,12 @@
 
 /* ---------- 代码面板 ---------- */
 #code { background: #161a20; line-height: 1.55; padding: 4px 0; overflow: auto; }
-#code .row { white-space: pre; }
+#code .row { white-space: pre-wrap; overflow-wrap: anywhere; padding-left: 54px; tab-size: 4; }
+#code .ln { margin-left: -54px; }
+#code { font-size: 14px; }
 #code .ln {
   display: inline-block;
-  width: 40px;
+  width: 50px;
   padding-right: 9px;
   text-align: right;
   color: var(--fg-1);
@@ -23,13 +25,13 @@
 #code .err { color: #ff9a9a; background: #3a1414; padding: 0 4px; }
 .kw { color: #c586c0; }
 .nu { color: #b5cea8; }
-.cm { color: #6a9955; }
+.cm { color: #89b87a; }
 .st { color: #ce9178; }
 .pp { color: #d7ba7d; }
 .ty { color: #4ec9b0; }
 
 #note b { color: var(--hl); font-weight: normal; }
-#note .cite { color: #6d7a8c; }
+
 #note .tag-inferred { color: #e3b341; }
 
 /* ---------- 顶栏控件与寄存器 chip ---------- */
@@ -86,19 +88,21 @@ select.seg { color: var(--fg-0); }
 /* ---------- 物理内存面板 ---------- */
 .panel { height: 100%; display: flex; flex-direction: column; }
 .mem-head { flex: 0 0 auto; padding: 6px 8px; border-bottom: 1px solid var(--line); background: #10151c; }
-.mem-note { color: var(--fg-1); font-size: 11px; margin-left: 6px; }
+.mem-note { color: var(--fg-1); font-size: 12px; margin-left: 6px; }
 .mem-scroll { flex: 1; min-height: 0; overflow: auto; padding: 2px 8px 8px 0; }
-.mem-grid { display: grid; grid-template-columns: 62px 1fr; align-items: start; }
-.ax { text-align: right; padding-right: 6px; font-size: 10px; color: var(--fg-1); line-height: 13px; }
+.mem-grid { display: grid; grid-template-columns: 82px minmax(0,1fr); align-items: start; }
+.ax { text-align: right; padding-right: 6px; font-size: 12px; color: var(--fg-1); line-height: 13px; }
 .ax-top { color: var(--fg-0); }
-.free { border-left: 2px dotted #222b36; color: #3b4654; font-size: 10px; padding-left: 6px; display: block; overflow: hidden; }
+.free { border-left: 2px dotted #222b36; color: #3b4654; font-size: 12px; padding-left: 6px; display: block; overflow: hidden; }
 .region {
   display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap;
-  border-radius: 2px; padding: 0 6px; font-size: 11px; margin: 1px 0; min-height: 3px;
+  border-radius: 2px; padding: 0 6px; font-size: 12px; margin: 1px 0; min-height: 3px;
 }
-.region b { font-weight: normal; }
-.region .sz { opacity: .75; font-size: 10px; }
-.region em { font-style: normal; opacity: .6; font-size: 10px; }
+.region b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; }
+.region .sz { flex: none; }
+.r-free { background: #162636; border: 1px solid #354d64; color: #b7d1e9; }
+.region .sz { opacity: .75; font-size: 12px; }
+.region em { font-style: normal; opacity: .6; font-size: 12px; }
 .r-sys  { background: rgba(46,160,67,.16); border: 1px solid var(--mem-sys);  color: #a8e6bb; }
 .r-set  { background: rgba(31,111,235,.16); border: 1px solid var(--mem-set); color: #9fd3ff; }
 .r-boot { background: rgba(158,106,3,.18); border: 1px solid var(--mem-boot); color: #ffd76a; }
@@ -109,22 +113,22 @@ select.seg { color: var(--fg-0); }
 
 /* ---------- 磁盘面板 ---------- */
 .dk-wrap { padding: 8px; overflow: auto; height: 100%; }
-.dk-top { color: var(--fg-1); font-size: 11px; margin-bottom: 6px; }
+.dk-top { color: var(--fg-1); font-size: 12px; margin-bottom: 6px; }
 /* 布局条：块数仍是 flex 权重，但每段有最小可见宽度（超级块/inode 表按占比只有几个像素，
    放不下名字），排不下就换行——所以不要求"宽度=容量"，只要求每一段都看得见。 */
 .dk-bar { display: flex; flex-wrap: wrap; gap: 2px 1px; margin-bottom: 8px; }
 .seg-dk { flex-basis: 0; min-width: 96px; min-height: 40px; background: rgba(201,138,58,.10); border: 1px solid #4a3a22;
-  color: #d9b98a; font-size: 10px; padding: 2px 3px; overflow: hidden; white-space: nowrap; }
+  color: #d9b98a; font-size: 12px; padding: 2px 3px; overflow: hidden; white-space: nowrap; }
 .seg-dk b { display: block; font-weight: normal; }
-.seg-dk em { display: block; font-style: normal; opacity: .55; font-size: 9px; overflow: hidden; text-overflow: ellipsis; }
+.seg-dk em { display: block; font-style: normal; opacity: .9; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .seg-dk.cur { border-color: var(--hl); background: rgba(227,179,65,.14); color: #ffd76a; animation: pulse 500ms 1; }
 .dk-kv { display: grid; grid-template-columns: 128px 1fr; gap: 2px 8px; font-size: 12px; }
 .dk-kv .k { color: var(--fg-1); }
 .dk-kv .dimv { color: var(--fg-1); }
 .dk-h { color: var(--disk); font-size: 12px; margin: 10px 0 4px; border-bottom: 1px solid #4a3a22; }
-.dk-note { color: #7d8898; font-size: 11px; margin-top: 5px; line-height: 1.5; }
+.dk-note { color: var(--fg-1); font-size: 12px; margin-top: 5px; line-height: 1.5; }
 .dk-inode.grayed, .dk-kv.grayed { opacity: .5; }
-.dk-zones { display: flex; align-items: center; gap: 3px; margin-top: 6px; font-size: 11px; }
+.dk-zones { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-top: 6px; font-size: 12px; }
 .dk-zones .k { color: var(--fg-1); margin-right: 5px; }
 .dk-zones i { font-style: normal; border: 1px solid var(--line); border-radius: 2px; padding: 1px 5px; background: #10151c; }
 .dk-zones i.cur { border-color: var(--hl); background: var(--hl-bg); color: #ffd76a; }
@@ -136,7 +140,7 @@ select.seg { color: var(--fg-0); }
   display: grid;
   grid-template-columns: repeat(80, 1ch);
   grid-auto-rows: 1.25em;
-  font-size: min(12px, .9vw);
+  font-size: min(15px, .935vw, 1.56vh);
   line-height: 1.25em;
   color: var(--vga-fg);
   font-variant-ligatures: none;
@@ -147,29 +151,63 @@ select.seg { color: var(--fg-0); }
 
 /* ---------- 进程虚存面板 ---------- */
 .vm-wrap { height: 100%; display: flex; flex-direction: column; }
-.proc-chips { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 11px; flex-wrap: wrap; }
+.proc-chips { flex: 0 0 auto; display: flex; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap; }
 .proc-chip { border: 1px solid var(--line); border-radius: 3px; padding: 1px 7px; color: var(--fg-1); cursor: pointer; background: #10151c; }
 .proc-chip.on { border-color: var(--accent); color: var(--accent); }
 .vm-body { flex: 1; min-height: 0; display: flex; gap: 10px; padding: 8px; }
 .vm-col { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-.vm-h { color: var(--fg-1); font-size: 11px; margin-bottom: 5px; }
-.vm-stack { flex: 1; display: flex; flex-direction: column; gap: 1px; }
-.vm-stack > span { display: flex; align-items: center; gap: 8px; overflow: hidden; white-space: nowrap; font-size: 11px; }
-.vm-stack .ax { flex: 0 0 62px; justify-content: flex-end; text-align: right; color: var(--fg-1); font-size: 10px; }
-.vm-seg { border-radius: 2px; padding: 0 6px; border: 1px solid var(--line); }
-.vm-seg b { font-weight: normal; }
-.vm-seg em { font-style: normal; opacity: .65; font-size: 10px; }
-.vm-seg.free { border: 1px dashed #222b36; color: #3b4654; background: none; }
+.vm-h { color: var(--fg-1); font-size: 12px; margin-bottom: 5px; }
+.vm-stack {
+  display: grid; grid-template-columns: max-content minmax(0,1fr);
+  grid-auto-rows: minmax(28px,auto); align-content: start;
+  gap: 4px; min-height: 0; overflow: auto;
+}
+.vm-stack .ax { align-self: center; padding: 0; }
+.vm-seg {
+  display: flex; flex-wrap: wrap; justify-content: space-between;
+  align-items: center; padding: 3px 6px; gap: 4px; border: 1px solid var(--line);
+  border-radius: 3px; font-size: 12px;
+}
+.vm-seg em { font-style: normal; }
+.vm-seg.free { color: var(--fg-1); border: 1px dashed #465267; }
+.vm-edge { grid-column: 1/-1; font-size: 12px; color: var(--fg-1); }
 .s-text { background: rgba(78,201,176,.14); border-color: var(--proc); color: #9fe8d6; }
 .s-data { background: rgba(46,160,67,.14); border-color: var(--mem-sys); color: #a8e6bb; }
 .s-bss { background: rgba(46,160,67,.08); border-color: #235c33; color: #78b98c; }
 .s-heap { background: rgba(31,111,235,.12); border-color: var(--mem-set); color: #9fd3ff; }
 .s-stack { background: rgba(227,179,65,.12); border-color: var(--mem-boot); color: #ffd76a; }
-.pages { flex: 0 0 40%; }
-.pg-h, .pg-row { display: grid; grid-template-columns: 1fr 1.1fr 1fr .6fr; gap: 6px; font-size: 11px; }
-.pg-h { color: var(--fg-1); border-bottom: 1px solid var(--line); padding-bottom: 2px; }
-.pg-row { padding: 2px 0; }
-.pg-row.cur { background: var(--hl-bg); box-shadow: inset 2px 0 0 var(--hl); }
+.pages { flex: 0 0 48%; overflow: auto; }
+.pg-row {
+  display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 7px;
+  margin-bottom: 5px; background: #151f29; border-left: 2px solid var(--line);
+  font-size: 12px;
+}
+.pg-row.cur { background: var(--hl-bg); border-color: var(--hl); }
+.proc-chip.running::first-letter { color: var(--proc); }
 .vm-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
   color: var(--fg-1); opacity: .65; text-align: center; line-height: 1.9; padding: 0 20px; }
 .vm-empty.small { opacity: .5; justify-content: flex-start; padding-top: 10px; line-height: 1.6; }
+
+button { font: inherit; cursor: pointer; }
+button.tab { background: transparent; border: none; border-right: 1px solid var(--line); }
+.seg.on { background: #18324c; border-color: var(--accent); color: #b5dcff; }
+:focus-visible { outline: 2px solid var(--hl); outline-offset: -2px; }
+
+#event-strip {
+  flex: none; padding: 7px 10px; border-bottom: 1px solid #635123;
+  background: #2b2619; font-size: 12px; color: #ffd76a; line-height: 1.6;
+}
+.copy-source { outline: 2px solid var(--accent); outline-offset: -2px; }
+.copy-target { position: relative; }
+.copy-target::after {
+  content: ''; position: absolute; right: 0; bottom: 0;
+  width: calc(100% - var(--start)); height: 3px; background: var(--hl); transform-origin: right;
+}
+@keyframes fill-copy { from { transform: scaleX(0); } }
+.animate .copy-target::after { animation: fill-copy .32s ease-out; }
+.animate .pg-row.cur { animation: flash .35s ease-out; }
+#app:not(.animate) :is(.chip, .region, .seg-dk, .pg-row) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  #app *, #app *::after { animation: none !important; transition: none !important; }
+  .vga-grid .c.cur { opacity: 1; }
+}

@@ -43,17 +43,15 @@
     {
       no: 42, phase: 'bootsect', anchor: true, mode: 'real', memWindow: 'low', tag: 'inferred', focus: 'mem',
       src: { file: 'boot/bootsect.s', line: 46, expect: '_start:' },
-      what: 'Shoelace 的 lcall $0x1000,$0 把 CPU 交给 /Image 的头 512B —— 也就是 bootsect 的 _start；它做的第一件事是假定自己在 0x7C00。',
-      why: 'CS:IP 其实是 0x1000:0（物理 0x10000，Shoelace 放的那份），而 :35 的 BOOTSEG 硬写成 0x07c0，于是它搬的是 0x7C00 那份一模一样的副本。AX/BX/CX/DX/SI/DI 的入口值 BIOS 与 Shoelace 都没有约定，这里只是把现场留个底，不参与任何计算（DX=0x0080 是 MBR 那句 or dl,0x80 留下的，bootsect 全程不看它）。**这一格的长度是 125440，而帧 66–69 长出来的那一格是 125601 —— 两者不是同一次构建，不是"同一个东西的两种记法"**：hdc 里 `/Image`（inode 836）的 i_size=125440 ⇒ 它的 system 段只有 125440−512−2048=122880B，是当年 `mount-hdc` 拷进去的一份旧产物；仓库根与 `oslab/linux-0.11/` 下那份 `Image`（md5 相同，128161B ⇒ system 125601B）才是 `System.map` 对应的那次构建，也是 Bochs/QEMU 这次真正从软盘引导起来跑的。实测分叉点：两份的前 0xA0F 字节逐字相同（bootsect 512 + setup 2048 + system 头 15 字节），从 system 的 vaddr 0x10 起不同 —— `lss` 的 disp32 hdc=`0x192a4` vs Image=`0x1c260`（`stack_start`），`pushl $main` 的立即数 hdc=`0x664c` vs Image=`0x66c8`；head.s 自己的文本布局两边一致（`after_page_tables=0x5400`、`L6=0x5412`）。本动画在 bootsect 之后一律按 System.map 那次构建画，也就是下面那格 125601 的来源。',
-      cite: 'boot/bootsect.s:35-43（六个常量）、:45-46 entry/_start；帧 41（Shoelace 末帧）的 lcall $0x1000,$0，实测字节 9a 00 00 00 10 @hdc 0x4A9；两份产物的差集实测：`node boot-animation/tools/_probe-hello.mjs` 之外的 vaddr 0x10/0x13 处字节比对（见 notes/2026-09-20-mem-early-phases.md 追加节）；image-analysis §2.2、§5.4 步骤 10–11。整帧 inferred：入口寄存器值没有实测来源。',
-      cite: 'boot/bootsect.s:35-43（六个常量）、:45-46 entry/_start；帧 41（Shoelace 末帧）的 lcall $0x1000,$0，实测字节 9a 00 00 00 10 @hdc 0x4A9；image-analysis §2.2、§5.4 步骤 10–11。整帧 inferred：入口寄存器值没有实测来源。',
-      regs: { CS: 0x1000, IP: 0x0000, DS: 0x07c0, ES: 0x07c0, SS: 0x07c0, SP: 0x8400, AX: 0x1000, BX: 0x0000, CX: 0x0000, DX: 0x0080, SI: 0x0000, DI: 0x0000 },
-      phys: { upsert: [
-        { name: 'int-vector', start: 0x00000, size: 1024, color: 'lo', label: 'INT 向量表 + BIOS 数据区', from: 'BIOS' },
-        { name: 'bios-data', start: 0x00400, size: 512, color: 'lo', label: 'BIOS 数据区', from: 'BIOS' },
-        { name: 'mbr-reloc', start: 0x00600, size: 512, color: 'lo', label: 'MBR 自我复制到 0:0x600', from: 'MBR repnz movsb' },
-        { name: 'image-bootsect', start: 0x07c00, size: 512, color: 'boot', label: '/Image 头 512B 复制回 0x7C00', from: 'hdc 0x10EA400' },
-        { name: 'image@0x10000', start: 0x10000, size: 125440, color: 'sys', label: 'Shoelace 读入的 hdc /Image 全文 125440B（bootsect 512 + setup 2048 + system 122880，旧一次构建）', from: 'hdc 0x10EA400' }
+      what: "独立软盘启动。BIOS 已把 Image 的引导扇区放在物理 0x7C00，从这里进入 bootsect。",
+      why: "与上一步的硬盘镜像导读分开。项目记录中软盘 Image 共 128161 B，减去 512 B 引导扇区与 2048 B setup，system 占 125601 B。入口 CS:IP 采用等价表示，SS 为示例，未确认的寄存器留空。",
+      cite: "boot/bootsect.s:35–46、68、83、209，facts.kernelFile 与 README 两份构建记录",
+      cite: "boot/bootsect.s:35–46、68、83、209，facts.kernelFile 与 README 两份构建记录",
+      regs: { CS: 0x07c0, IP: 0, SS: 0x07c0, DX: 0 },
+      phys: { drop: ['mbr-reloc', 'shoelace-1', 'image@0x10000'], upsert: [
+        { name: 'int-vector', start: 0, size: 1024, color: 'lo', label: '中断向量表', from: 'BIOS' },
+        { name: 'bios-data', start: 0x400, size: 512, color: 'lo', label: 'BIOS 数据区', from: 'BIOS' },
+        { name: 'image-bootsect', start: 0x7c00, size: 512, color: 'boot', label: '软盘引导扇区', from: 'Image' }
       ] },
       procs: { upsert: [] },
       disk: 'clear',
@@ -71,7 +69,7 @@
       no: 44, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 48, expect: 'mov ds,ax' },
       what: 'mov ds,ax：DS = 0x07c0 —— 源段定了，ds:si 指的就是物理 0x7C00。',
-      why: '值看着没变（Shoelace 时代 DS 也是 0x7C0），但这条 mov 不是多余的：真实软盘引导里 DS 是 BIOS 留下的随机值，搬自己之前必须自己定。',
+      why: "BIOS 交接时 DS 取值未核实。显式写入后，源段基址确定为 0x7C00。",
       cite: 'boot/bootsect.s:48；实测字节 8e d8 @Image 偏移 0x003',
       regs: { DS: 0x07c0, IP: 0x0003 }
     },
@@ -101,10 +99,11 @@
       regs: { CX: 0x0100, SI: 0x0000, DI: 0x0000, IP: 0x000A }
     },
     {
-      no: 48, phase: 'bootsect', tag: 'verified',
+      transfer: { from: 0x7c00, to: 0x90000, bytes: 512 },
+      no: 48, phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 54, endLine: 55, expect: 'rep' },
       what: 'rep + movw（as86 写成两行，机器码就是一句 f3 a5 rep movsw）：512 字节从 0x7C00 落到 0x90000，bootsect 有了新家。',
-      why: '这一帧的寄存器是 rep 跑完的语义推定值（cx=0、si=di=+0x200），不是实测；而被执行的那份代码其实一直是 0x1000:0 的副本 —— 0x7C00 那份只是被搬的原料，两份内容一模一样所以看不出来。',
+      why: "按 DF=0 推导，重复 256 次后 CX=0，SI 和 DI 均为 512。源扇区保留，直到远跳后才在副本中继续执行。",
       cite: 'boot/bootsect.s:54-55 + :51（256 字）；实测字节 f3 a5 @Image 偏移 0x011–0x012（as86 把 rep 与 movw 写成两行，汇编出来是 2 字节的一条）；image-analysis §2.2',
       regs: { CX: 0x0000, SI: 0x0200, DI: 0x0200, IP: 0x0011 },
       phys: { upsert: [
@@ -132,8 +131,8 @@
     {
       no: 51, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 59, expect: 'mov es,ax' },
-      what: 'mov es,ax：ES 再设一次 0x9000（值没变），至此 ds/es/ss 与 cs 对齐。',
-      why: '重复设置不是冗余：搬完家之后每一个段寄存器都得由自己人定一遍，BIOS 和上一级引导程序留下的值都不可信。',
+      what: "mov es,ax 使 ES 和 DS 都与 CS 对齐为 0x9000。SS 要到下一步才写入。",
+      why: "段寄存器分别设置，栈段仍保留引导入口的示意值。",
       cite: 'boot/bootsect.s:59；实测字节 8e c0 @Image 0x01C',
       regs: { ES: 0x9000, IP: 0x001C }
     },
@@ -150,7 +149,7 @@
       no: 53, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 67, endLine: 68, expect: 'load_setup:' },
       what: 'load_setup 起手：mov dx,#0x0000 —— 注释写着 drive 0, head 0，于是 DL=0x00（0 号驱动器）、DH=0x00（0 号磁头）。',
-      why: 'DL 被硬编码成 0（软盘 A），完全不理会 MBR/Shoelace 用的 0x80：bootsect 骨子里认定自己是软盘引导链的第三环，读盘只认 0 号盘的 CHS。',
+      why: "DL=0 选择软驱 A，DH=0 选择第一个磁头。根文件系统稍后通过内核设备号选择。",
       cite: 'boot/bootsect.s:67-68；实测字节 ba 00 00 @Image 0x023',
       regs: { DX: 0x0000, IP: 0x0023 },
       focus: 'disk'
@@ -172,6 +171,7 @@
       regs: { BX: 0x0200, IP: 0x0029 }
     },
     {
+      action: "INT 13h 从软驱读取 setup 的 4 个扇区，写到 0x90200。",
       no: 56, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 71, endLine: 72, expect: 'mov ax,#0x0200+SETUPLEN' },
       what: 'mov ax,#0x0200+SETUPLEN = 0x0204（AH=02h 读扇区、AL=4 个），int 0x13 一次把 setup 的 4 个扇区读进 0x90200 —— 2048 字节的 setup@0x90200 就这么来的。',
@@ -181,8 +181,8 @@
       phys: { upsert: [
         { name: 'setup@0x90200', start: 0x90200, size: 2048, color: 'set', label: 'setup 4 扇区（SETUPLEN=4）', from: 'Image 扇区 2–5（偏移 0x200–0x9FF）' }
       ] },
-      disk: { dev: 0x00, ah: 0x02, lba: 2, chs: [0, 0, 2], count: 4, to: 0x90200,
-              note: 'bootsect 读 setup：4 个扇区 → es:bx=0x9000:0x0200。lba 给的是 Image 内的 1 基扇区号（bootsect=1、setup=2–5、system=6–251），不是 hdc 绝对扇区：bootsect 只会按 0 号盘的 CHS 读。' },
+      disk: { op: 'bios', dev: 0, ah: 2, sector: 2, lba: 1, chs: [0, 0, 2], count: 4, to: 0x90200,
+              note: '软盘第 2–5 扇区，即 LBA 1–4，写入 ES:BX = 9000:0200。' },
       focus: 'disk'
     },
     {
@@ -194,14 +194,14 @@
       regs: { IP: 0x003D }
     },
     {
-      no: 58, phase: 'bootsect', tag: 'inferred',
+      action: "失败分支示例。若 CF=1，复位控制器并重试读取 setup。",
+      no: 58, evidence: 'example', phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 74, endLine: 77, expect: 'mov\tdx,#0x0000' },
       what: '这一帧画的是没走到的那条路：CF=1 时 dx=0、ax=0（AH=00h 复位磁盘控制器）、int 0x13，然后 j load_setup 从头再来 —— 无计数、无退出。',
       why: '源码顶部注释把话说死了：「continuos read errors will result in a unbreakable loop. Reboot by hand.」（:21-23）。inferred 的理由：本帧是 CF=1 分支，这次启动没走过它，寄存器也不按它改写（保持上一帧的 AX=0x0204/DX=0）。',
       cite: 'boot/bootsect.s:74-77 + :21-23；实测字节 ba 00 00 / b8 00 00 / cd 13 / eb e6 @Image 0x033–0x03C（eb e6 = -26 → 回 0x023 = load_setup）',
-      regs: { IP: 0x0033 },
-      // 上一帧那条读盘记录必须显式抹掉：disk 是浅合并的，不写 undefined 就会带着 count=4/to=0x90200 继续显示
-      disk: { dev: 0x00, ah: 0x00, lba: undefined, chs: undefined, count: undefined, to: undefined,
+      regs: { IP: 0x33, DX: 0, AX: 0 },
+      disk: { op: 'bios', dev: 0x00, ah: 0x00,
               note: 'AH=00h 复位磁盘控制器：一个扇区都不读，接着 j load_setup 从头再来（无计数、无退出）。' },
       focus: 'disk'
     },
@@ -212,11 +212,12 @@
       why: '目的只有一个：拿到"这条磁道有几个扇区"。没有它 read_it 不知道该一轮读多远（:163-164 直接拿 sectors 减 sread）。',
       cite: 'boot/bootsect.s:81-85；实测字节 b2 00 @Image 0x03D / b8 00 08 @0x03F / cd 13 @0x042；IP 取组首 :83 的 0x03D',
       regs: { AX: 0x0800, DX: 0x0000, IP: 0x003D },
-      disk: { dev: 0x00, ah: 0x08, lba: undefined, chs: undefined, count: undefined, to: undefined,
+      disk: { op: 'bios', dev: 0x00, ah: 0x08,
               note: 'INT 13h AH=08h：返回 DL=驱动器数、CH:CL = 最大磁道低位/每道扇区数（CL 低 6 位，CL 高 2 位是磁道高位）、DH = 最大磁头号。不是读盘，所以没有扇区数与目的地址。' },
       focus: 'disk'
     },
     {
+      action: "保存每道扇区数。后续以 18 个扇区为例。",
       no: 60, phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 86, endLine: 88, expect: 'mov\tch,#0x00' },
       what: 'mov ch,#0x00 抹掉磁道高位，只剩 CL = 每道扇区数；seg cs + mov sectors,cx 把它存进 cs 相对的那个 .word —— 偏移 0x13D（物理 0x9013D）。本动画取 18。',
@@ -234,6 +235,7 @@
       regs: { AX: 0x9000, ES: 0x9000, IP: 0x004B }
     },
     {
+      action: "用 BIOS 视频服务输出 Loading system ...。",
       no: 62, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 94, endLine: 102, expect: 'mov\tah,#0x03' },
       what: '打印那行字（:94-102 一整套）：ah=03 + bh=0 读当前光标 → cx=24（串长）、bx=0x0007（页 0、属性 7 前景灰背景黑）、bp=#msg1（实测偏移 0x13F）、ax=0x1301（AH=13h 写串、AL=01 移动光标）→ int 0x10，屏幕上出现 "Loading system ..."。',
@@ -245,12 +247,13 @@
       focus: 'vga'
     },
     {
+      action: "读取镜像末尾记录的根设备号 0x0301。",
       no: 63, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 241, endLine: 253, expect: 'sectors:' },
       what: '回头看清这 512B 的排布：代码到 0x13C，紧跟着 sectors(.word 0)@0x13D、msg1@0x13F（24 字节），.org 508 把 root_dev(.word ROOT_DEV) 钉在 0x1FC，boot_flag 0xAA55 在 0x1FE。',
       why: 'root_dev 必须正好落在偏移 0x1FC —— 后面 setup/内核按固定物理地址 0x901FC 读它，而 0x1FE 那两个字节是 BIOS 认不认这块是引导扇区的唯一凭据。所以代码、变量、消息、分区号、签名全被压在 512B 里。ROOT_DEV 这一格全动画统一按**实际加载到的 0x0301** 显示（帧 70/72/81/147/186 同）：源码 bootsect.s:43 的字面量是 `ROOT_DEV = 0x306`（次设备号 6，按 :42 的注释即第一块盘的第 6 个分区），而 `Image` 偏移 0x1FC 实测是 `01 03` = 0x0301、hdc 里那份 `/Image` 的对应偏移实测同样是 `01 03` —— 说明这颗镜像是改了常量重新编出来的，源码树与产物不同版。两者都只是"非 0"，:119-120 的 `cmp ax,#0 / jne root_defined` 走的是同一条快路径，行为没有差别；只有它为 0 时才会去按 sectors 是 15 还是 18 挑 /dev/ps0(0x0208) 或 /dev/PS0(0x021c)。',
       cite: 'boot/bootsect.s:241-242、244-247、249-253 + :43；实测 Image 偏移 0x13D=0000、0x13F=0d 0a 4c 6f…20 2e 2e 2e 0d 0a 0d 0a（24B）、0x1FC=01 03、0x1FE=aa55；hdc 内 /Image 的 0x1FC 亦为 01 03。本帧不写 IP：:241 往后全是数据（sectors / msg1 / root_dev / boot_flag），没有任何指令可对上地址，顶栏沿用帧 62 的 0x0050。',
-      focus: 'mem'
+      focus: 'vga'
     },
     {
       no: 64, phase: 'bootsect', tag: 'verified',
@@ -262,6 +265,8 @@
       focus: 'mem'
     },
     {
+      action: "read_it 检查 64 KB 对齐，准备读满三段。",
+      focus: 'mem',
       no: 65, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 151, endLine: 160, expect: 'read_it:' },
       what: 'read_it 入口：test ax,#0x0fff 验 es 是否 64KB 对齐，不为 0 就 die: jne die 原地自杀；然后 xor bx,bx 把段内偏移归零，进 rp_read —— 每轮开头 cmp ax,#ENDSEG(0x4000)，没到就跳去读，到了就 ret。',
@@ -270,20 +275,21 @@
       regs: { BX: 0x0000, IP: 0x009E }
     },
     {
+      action: "读完第一道剩余的 13 个扇区，写入 0x10000。",
       no: 66, phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 161, endLine: 174, expect: 'ok1_read:' },
       what: '第 1 轮：ax = sectors(18) − sread(5) = 13 扇区，read_track 现拼 CHS（cx=sread+1=6、ch=track=0、dh=head=0、dl=0）后 int 13h，读进 es:bx = 0x1000:0x0000 = 物理 0x10000，共 13×512 = 6656B；bx 累加到 0x1A00。',
-      why: '两个反直觉处：① 第一笔写就从 0x10000 起头，直接把 /Image 头部那 512B bootsect 副本和 0x10200 的 setup 副本盖掉 —— 反正 bootsect 正在 0x90000 执行、setup 已经在 0x90200，盖了不心疼（所以 image@0x10000 这个区域从本帧起改名成 system@0x10000）；② sread 的初值不是 0 而是 1+SETUPLEN=5（:147），等于承认"引导扇区 + setup 这 5 个扇区已经消耗掉了"。本轮 13 扇区与 sectors=18 都来自推断，故标 inferred。',
+      why: "假设每道 18 扇区。已越过引导扇区与 setup 的 4 个扇区，首道还可读 13 个。这里从软盘读取 system，与硬盘 /Image 的文件块无关。",
       cite: 'boot/bootsect.s:161-174 + :198-218（read_track 拼 CHS）+ :147（sread=1+SETUPLEN，实测 Image 0x98 处 .word 0005）；实测 ok1_read: 在 Image 偏移 0x0AF（2e a1 3d 01 = seg cs + mov ax,sectors），本帧 IP 取组首 :161/163 的 0x0AF；轮次与扇区数按 sectors=18 推得（帧 60），非实测',
       regs: { AX: 0x000d, BX: 0x1a00, CX: 0x0006, DX: 0x0000, IP: 0x00AF },
       phys: { upsert: [
         { name: 'system@0x10000', start: 0x10000, size: 6656, color: 'sys', label: 'system 逐段读入（已 13 扇区）', from: '0 号盘 CHS 扇区 6–18' }
-      ], drop: ['image@0x10000'] },
-      disk: { dev: 0x00, ah: 0x02, lba: 6, chs: [0, 0, 6], count: 13, to: 0x10000,
-              note: '第 1 轮 read_track：13 扇区 → 0x10000。lba 是 Image 内的 1 基扇区号（system 从扇区 6 起）；hdc 上 /Image 的对应位置是 inode 836 zone 17320 之后第 2 个扇区（帧 41）' },
+      ] },
+      disk: { op: 'bios', dev: 0, ah: 2, sector: 6, lba: 5, chs: [0, 0, 6], count: 13, to: 0x10000, note: '第 1 轮，软盘第 6–18 扇区。' },
       focus: 'disk'
     },
     {
+      action: "切到磁头 1，读取 18 个扇区，写入 0x11A00。",
       no: 67, phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 175, endLine: 196, expect: 'mov cx,ax' },
       what: '第 2 轮：上一轮的 13 让 sread 顶到 18 == sectors，于是 :179-188 结算成 head=1−head=1、sread=0；本轮读整条磁道 18 扇区到 0x10000+6656 = 0x11A00，bx 累加到 0x3E00（累计 31 扇区 = 15872B）。',
@@ -293,11 +299,12 @@
       phys: { upsert: [
         { name: 'system@0x10000', start: 0x10000, size: 15872, color: 'sys', label: 'system 逐段读入（已 31 扇区）', from: '0 号盘 CHS 扇区 19–36' }
       ] },
-      disk: { dev: 0x00, ah: 0x02, lba: 19, chs: [0, 1, 1], count: 18, to: 0x11a00,
+      disk: { op: 'bios', dev: 0x00, ah: 0x02, sector: 19, lba: 18, chs: [0, 1, 1], count: 18, to: 0x11a00,
               note: '第 2 轮：track 0 / head 1 整条磁道 18 扇区 → 0x11A00' },
       focus: 'disk'
     },
     {
+      action: "切到柱面 1、磁头 0，再读 18 个扇区。",
       no: 68, phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 180, endLine: 196, expect: 'mov ax,#1' },
       what: '第 3 轮：又一个整道 18 扇区 —— 上一轮 head 从 1 翻回 0 时 :183 inc track 把磁道推进到 1，本轮 CHS = track 1 / head 0 / 扇区 1，落在 0x13E00，累计 49 扇区 = 25088B。',
@@ -307,25 +314,27 @@
       phys: { upsert: [
         { name: 'system@0x10000', start: 0x10000, size: 25088, color: 'sys', label: 'system 逐段读入（已 49 扇区）', from: '0 号盘 CHS 扇区 37–54' }
       ] },
-      disk: { dev: 0x00, ah: 0x02, lba: 37, chs: [1, 0, 1], count: 18, to: 0x13e00,
+      disk: { op: 'bios', dev: 0x00, ah: 0x02, sector: 37, lba: 36, chs: [1, 0, 1], count: 18, to: 0x13e00,
               note: '第 3 轮：track 1 / head 0 整条磁道 18 扇区 → 0x13E00' },
       focus: 'disk'
     },
     {
+      action: "第 8 轮用 7 个扇区填满第一段，继续读到 ES=0x4000。",
       no: 69, phase: 'bootsect', tag: 'inferred',
       src: { file: 'boot/bootsect.s', line: 189, endLine: 196, expect: 'shl cx,#9' },
       what: '段满收口：第 8 轮时段内只剩 65536−61952 = 3584B，:170-172 把 18 砍成 7 扇区填满 0x1000 段；:190-191 的 add bx,cx 溢出 16 位 → :192-195 es += 0x1000、bx 归零，再 jmp rp_read。这样一路读到 es == ENDSEG=0x4000 才 ret，返回点就是 :109 那句 call read_it 的下一条 0x006C；本帧顶栏停在收口那两条指令之一（:189 shl cx,#9 @0x00EE），AX/ES=0x4000 记的是 ret 那一刻的落点值。',
-      why: '一共 3 段（0x1000/0x2000/0x3000）× 128 扇区 = 384 扇区 = 196608B —— 比 system 实际大小大得多，多读进来的那截是磁盘上当时碰到的任何东西，内核不认它。真正有效的是 125601B（= 仓库根目录 Image 128161 − bootsect 512 − setup 2048，facts.js kernelFile.systemBytes）：bootsect 读盘用的是 DL=0（软驱 A，:68/:83/:209），读的是**软盘上那次构建**的 system，正好把帧 42 里 Shoelace 从 hdc 搬来的旧一次构建（那一格 125440）盖掉 —— 两次构建的分叉点见帧 42 的 why。磁盘上 /Image 的 i_size=125440 属旧构建。轮次与"第 8 轮剩 7 扇区"由 sectors=18 推得，非实测。',
+      why: "每段 128 扇区，3 段共 196608 B。图中只标出 system 有效的 125601 B。磁盘面板停在第 8 轮的示例，之后省略各轮读取，寄存器显示循环退出时的 ES 和 BX。",
       cite: 'boot/bootsect.s:189-196 + :156-160（cmp ax,#ENDSEG）+ :38-39；实测字节 shl cx,#9 = c1 e1 09 @Image 0x0EE、add bx,cx @0x0F1、jnc rp_read @0x0F3、返回点 call read_it @0x069 的下一条 0x06C；实测 3d 00 40 @Image 0xA9（ENDSEG=0x4000）；system 实际 125601B 来自 facts.js kernelFile.systemBytes（从 Image 文件推导）；轮次推算见帧 60/66',
       regs: { AX: 0x4000, BX: 0x0000, ES: 0x4000, IP: 0x00EE },
       phys: { upsert: [
         { name: 'system@0x10000', start: 0x10000, size: 125601, color: 'sys', label: 'system（head.s + 内核）—— read_it 读满 3 段 64KB', from: 'bootsect read_it，0x10000 起' }
       ] },
-      disk: { dev: 0x00, ah: 0x02, lba: 127, chs: [3, 1, 1], count: 7, to: 0x1f200,
+      disk: { op: 'bios', dev: 0x00, ah: 0x02, sector: 127, lba: 126, chs: [3, 1, 1], count: 7, to: 0x1f200,
               note: '第 8 轮：段内只剩 7 扇区 → 填满 0x1000 段后 es 进 0x2000。此后每 128 扇区换一段，直到 es==ENDSEG' },
-      focus: 'mem'
+      focus: 'disk'
     },
     {
+      action: "关闭软驱马达，检查根设备号。",
       no: 70, phase: 'bootsect', tag: 'verified',
       src: { file: 'boot/bootsect.s', line: 110, endLine: 133, expect: 'call\tkill_motor' },
       what: 'call kill_motor（:233-239：push dx / dx=0x3F2 / al=0 / outb / pop dx）往 FDC 的数字输出寄存器写 0 关掉软驱马达；然后 :117-133 算 root_dev —— ax=[0x1FC]，非 0 就直接 jne root_defined 原样写回。',

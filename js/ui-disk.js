@@ -26,6 +26,7 @@
 
     // 落在哪个段：帧给了 block 就用它；只给了 LBA（引导期按绝对扇区号读盘）就换成字节偏移去找。
     segOf: function (d) {
+      if (d.dev === 0 || d.dev === 0x81) return null;
       var layout = L011.FACTS.disk.layout, i, seg;
       if (d.block !== undefined) {
         for (i = 0; i < layout.length; i++) {
@@ -63,28 +64,27 @@
 
     readRow: function (state) {
       var d = state.disk;
-      if (!d) {
-        return '<div class="dk-kv grayed">' + kv('本帧读盘', '无', true) + '</div>';
-      }
-      var chs = d.chs ? '(' + d.chs.join(', ') + ')' : '—';
-      return '<div class="dk-kv">' +
-        kv('设备', '0x' + (d.dev || 0x80).toString(16) + ' (hdc)') +
-        kv('INT 13h', d.ah !== undefined ? 'AH=' + hx(d.ah, 2) + ' 读盘' : '不是读盘调用') +
-        kv('扇区数 AL', d.count !== undefined ? d.count : '—') +
-        kv('CHS', chs) +
-        kv('LBA', d.lba !== undefined ? d.lba : '—') +
-        kv('→ 目标', d.to != null ? '0x' + d.to.toString(16).toUpperCase() : '—') +
-        (d.note ? '<div class="dk-note">' + esc(d.note) + '</div>' : '') +
-        '</div>';
+      if (!d) return '<div class="dk-note">当前没有磁盘操作</div>';
+      var kind = d.op === 'buffer' ? '内核缓冲区访问' : d.op === 'image' ? '镜像定位'
+        : d.ah === null ? 'BIOS 引导' : 'INT 13h · ' +
+          (d.ah == null ? '功能未知' : 'AH=' + hx(d.ah, 2) + ' ' +
+          ({ 0: '复位', 2: '读取扇区', 8: '读取参数', 21: '查询类型' })[d.ah]);
+      var dev = d.kernelDev != null ? 'inode-&gt;i_dev = ' + hx(d.kernelDev) :
+        hx(d.dev, 2) + (d.dev === 0 ? '（软驱 A）' : d.dev === 0x80 ? '（硬盘 hdc）' : '（第二块硬盘）');
+      return '<div class="dk-h">' + (state.changed.disk || state.changed.first ? '当前操作' : '上次操作') + '</div>' +
+        '<div class="dk-kv">' + kv('设备', dev) + kv('操作', kind) +
+        (d.count != null ? kv(d.ah === 2 ? '扇区数 AL' : '对应扇区数', d.count) : '') +
+        (d.chs ? kv('CHS', '(' + d.chs.join(', ') + ')') : '') +
+        (d.sector != null ? kv('软盘扇区序号', d.sector) : '') +
+        (d.block != null ? kv('分区块', d.block) : '') +
+        (d.lba != null || d.op === 'image' ? kv('LBA（从 0 起）', d.lba ?? '未知') : '') +
+        (d.to != null ? kv('目标地址', hx(d.to, 5)) : '') + '</div>' +
+        (d.note ? '<div class="dk-note">' + esc(d.note) + '</div>' : '');
     },
 
     inodePanel: function (state) {
       var F = L011.FACTS, d = state.disk;
-      if (!d || !d.inode) {
-        return '<div class="dk-inode grayed"><div class="dk-h">inode 上下文</div>' +
-          '<div class="dk-note">这一段还没有文件系统视角：' +
-          esc(d ? (d.note || '') : 'bootsect 按绝对扇区号读盘，Shoelace 才认 inode/zone。') + '</div></div>';
-      }
+      if (!d || !d.inode) return '';
       // 有完整 32B 表项实测记录的三个：/Image、/bin/sh、/usr/root/hello
       var full = [F.imageInode, F.shInode, F.helloExec && F.helloExec.inode].filter(Boolean)
         .filter(function (it) { return it.ino === d.inode; })[0];
@@ -107,8 +107,8 @@
           (full.inIndirect ? '（' + full.inIndirect + ' 个 zone 走这里）' : '') : '0') + ' / ' + (full.dbl || 0)) +
         '</div>' +
         '<div class="dk-zones"><span class=k>i_zone[0..6]</span>' + zones + '</div>' +
-        (full.indZones ? '<div class="dk-note">zone ' + dec(full.zones[0]) + '–' + dec(full.zones[6]) +
-          ' 是 7 个直接区；第 8 个 zone 起从间接块 ' + full.ind + ' 取，实测前 8 项 ' + full.indZones.join(', ') + '…</div>' : '') +
+        (full.indZones ? '<div class="dk-note">zone ' + dec(full.zones[0]) + '、' + dec(full.zones[6]) +
+          ' 为直接区首尾编号（中间未必连续）；第 8 个 zone 起从间接块 ' + full.ind + ' 取，实测前 8 项 ' + full.indZones.join(', ') + '…</div>' : '') +
         '</div>';
     },
 
@@ -121,7 +121,7 @@
           '<div class="dk-note">facts.js 的全树遍历（深度 6、430 条）里没有 inode ' + d.inode +
           ' 这一号。' + esc(d.note || '') + '</div></div>';
       }
-      return '<div class="dk-inode"><div class="dk-h">inode ' + t.ino + '  "' + t.path +
+      return '<div class="dk-inode"><div class="dk-h">inode ' + t.ino + '  "' + esc(t.path) +
         '"  表项 @ hdc ' + hx(0x3800 + (t.ino - 1) * 32, 5) + '</div>' +
         '<div class="dk-kv">' +
         kv('i_mode', hx(t.mode)) +
@@ -134,7 +134,20 @@
 
     render: function (state) {
       if (!this.box) return;
-      this.box.querySelector('.dk-wrap').innerHTML =
+      var wrap = this.box.querySelector('.dk-wrap');
+      var d = state.disk;
+      var key = JSON.stringify(d);
+      var heading = wrap.querySelector('.dk-h');
+      if (heading && d) heading.textContent = state.changed.disk || state.changed.first ? '当前操作' : '上次操作';
+      if (key === this.key) return;
+      this.key = key;
+      wrap.scrollTop = 0;
+      if (d && (d.dev === 0 || d.dev === 0x81)) {
+        wrap.innerHTML = '<div class="dk-top">' + (d.dev === 0 ? '软盘 Image · 512 B / 扇区' : 'BIOS 第二块硬盘') +
+          '</div>' + this.readRow(state);
+        return;
+      }
+      wrap.innerHTML =
         '<div class="dk-top">hdc-0.11.img · ' + (L011.FACTS ? dec(Math.round(L011.FACTS.disk.bytes / 1048576 * 10) / 10) + ' MB' : '') +
         ' · 扇区 512B / block 1KB · MINIX V1 magic ' + (L011.FACTS ? hx(L011.FACTS.superblock.s_magic) : '') + '</div>' +
         this.bar(state) + this.readRow(state) + this.inodePanel(state);
@@ -142,6 +155,8 @@
 
     legend: function (state) {
       var d = state.disk;
+      if (d && d.dev === 0) return '软驱 A · CHS 扇区从 1 起，LBA 从 0 起。每道 18 扇区为示例。';
+      if (d && d.dev === 0x81) return '查询第二块硬盘的类型，不传输扇区。';
       return 'block↔偏移：<code>0x400 + N×1024</code>　inode 表项：<code>0x3800 + (N-1)×32</code>　zone：<code>0xA5000 + (z-659)×1024</code>' +
         (d && d.block !== undefined ? '<br>本帧 block ' + d.block + ' → 镜像偏移 0x' + (0x400 + d.block * 1024).toString(16) : '');
     }

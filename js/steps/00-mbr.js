@@ -11,23 +11,24 @@
 
   S.push(
     {
-      no: 0, phase: 'mbr', anchor: true, mode: 'real', memWindow: 'low', tag: 'verified', focus: 'mem',
+      no: 0, evidence: 'example', phase: 'mbr', anchor: true, mode: 'real', memWindow: 'low', tag: 'verified', focus: 'mem',
       src: { file: 'hdc:mbr.asm', line: 1 },
-      what: '上电后 BIOS 用 INT 19h 把磁盘扇区 0（512B）读进 0x7C00，再 jmp 0x7C00 —— CPU 执行的第一条指令来自 hdc-0.11.img，不是 Image 文件。',
-      why: 'BIOS 不认识任何文件系统，只能按扇区号读，所以整条引导链必须从扇区 0 一环环跳下去。DS/ES/SS 在这一刻由各家 BIOS 决定，没有保证，所以 MBR 第一件事就是自己把它们设一遍。',
-      cite: 'docs/linux-0.11-image-analysis.md §5.4 步骤 1、§5.5',
-      regs: { CS: 0x07c0, IP: 0x0000 },
+      what: "硬盘镜像导读从 BIOS 交出控制权开始。这里按 07C0:0000 展示 hdc 的 MBR。",
+      why: "第 0–41 步解读镜像和可能的执行路径。项目记录的内核启动使用软盘 Image，从第 42 步独立开始。入口段值为等价表示，BIOS 只需把引导扇区放在物理 0x7C00。",
+      cite: "hdc:mbr.asm +0x00，项目 README 两份构建记录",
+      regs: { CS: 0x07c0, IP: 0, DX: 0x80 },
       phys: { upsert: [
-        { name: 'int-vector', start: 0x00000, size: 1024, color: 'lo', label: 'INT 向量表 + BIOS 数据区', from: 'BIOS' },
+        { name: 'int-vector', start: 0x00000, size: 1024, color: 'lo', label: 'INT 向量表', from: 'BIOS' },
         { name: 'mbr', start: 0x07c00, size: 512, color: 'boot', label: 'MBR（WiniBoot v1.0 Nov 1989）', from: 'hdc 扇区 0' }
       ] },
       procs: { upsert: [] },
-      disk: { dev: 0x80, ah: null, lba: 0, chs: [0, 0, 1], count: 1, to: 0x7c00,
+      disk: { op: 'bios', dev: 0x80, ah: null, lba: 0, chs: [0, 0, 1], count: 1, to: 0x7c00,
               note: 'BIOS INT 19h：扇区 0 → 0x7C00（不是 MBR 自己读的）' },
       vga: { lines: [''] }
     },
     {
       no: 1, phase: 'mbr',
+      regs: { ES: 0, SS: 0, SP: 0x7c00, AX: 0x07c0, DS: 0x07c0, IP: 0x0d },
       src: { file: 'hdc:mbr.asm', line: 1, endLine: 6 },
       what: 'MBR 开头把段与栈立起来：es=0、ss=0、sp=0x7C00，然后 ds=0x7C0（配合 CS 得到线性 0x7C00）。',
       why: '栈顶选 0x7C00 是因为代码本身就在 0x7C00 往上长，栈从它下面往下走，两者暂时不会撞。',
@@ -35,28 +36,33 @@
     },
     {
       no: 2, phase: 'mbr',
+      regs: { IP: 0xf },
       src: { file: 'hdc:mbr.asm', line: 7, endLine: 8 },
-      what: 'or dl,0x80 把引导盘号强制成 0x80（第一块硬盘）并存进 [0x0146]，后面读盘时再从那儿取回来。',
-      why: 'BIOS 传进来的 DL 并不可靠（软盘引导时是 0x00，硬链路引导时可能被打乱），所以这一版干脆 or 上 0x80 认定硬盘。这也是本实验里"读的是 hdc 而不是软盘"的根据。',
+      what: "or dl,0x80 置位 DL 的最高位，随后保存到 [0x0146]。",
+      why: "这里只展示 DL=0x80 的例子。低七位保留，不能由这条指令确定具体硬盘或实际启动设备。",
       cite: 'hdc:mbr.asm 7–8 行（80 ca 80 / 88 16 46 01）；对照 facts.disk.dev=0x80'
     },
     {
       no: 3, phase: 'mbr',
+      phys: { upsert: [{ name: 'mbr-reloc', start: 0x600, size: 512, color: 'lo', label: 'MBR 副本', from: 'REPNE MOVSW' }] },
+      regs: { IP: 0x20, SI: 512, DI: 0x800, CX: 0 },
       src: { file: 'hdc:mbr.asm', line: 9, endLine: 13 },
-      what: '把自己从 0x7C00 复制到 0x0000:0x0600：si=0、di=0x0600、cx=0x100（256 字=512B）、cld、repnz movsb。',
-      why: '0x7C00–0x7DFF 接下来要被当作读盘的缓冲区复用（帧 14 起 bx 又指回 0x7C00），所以代码先搬到 0x600 这个安全位置继续跑。这就是"引导链上每一环都要挪窝"的第一次出现。',
+      what: "CLD 后执行 REPNE MOVSW，把 256 个字从 0x7C00 复制到 0x0600。",
+      why: "记录字节 F2 A5 在 16 位模式下每次复制 2 字节。总计 512 B，源区暂时保留。",
       cite: 'hdc:mbr.asm 9–13 行（be 00 00 / bf 00 06 / b9 00 01 / fc / f2 a5）'
     },
     {
       no: 4, phase: 'mbr',
+      regs: { BX: 0xf4, IP: 0x25 },
       src: { file: 'hdc:mbr.asm', line: 14, endLine: 15 },
-      what: 'bx=0x00F4、call #0x011F —— 调自己的一个子程序（打印/初始化例程，反汇编未逐条展开）。',
+      what: "BX 取 0x00F4，随后近调用偏移 0x0147 的子程序。",
       cite: 'hdc:mbr.asm 14–15 行（bb f4 00 / e8 1f 01）',
       tag: 'inferred',
-      why: '这条 call 的目标在 MBR 内部，本工具只登记了主线字节，没逐条解到 0x11F；帧里只说"调了自己的子程序"，不猜它具体干什么。'
+      why: "E8 1F 01 的有符号位移为 +0x011F，下一条 IP 为 0x28。两者相加得 0x147，目标例程的用途未核实。",
     },
     {
       no: 5, phase: 'mbr',
+      regs: { SI: 0x1be, BX: 1, IP: 0x28 },
       src: { file: 'hdc:mbr.asm', line: 16, endLine: 17 },
       what: 'si=0x01BE 指向分区表起始，bl=1 —— 准备挑第 1 个分区项。',
       why: '0x1BE 是 512B 扇区里分区表的固定偏移（0x1FE 前 16B×4 项）。用 bl=1 计数而不是"找 boot 标志 0x80 的那一项"，是本镜像的一个特别之处，见下一帧。',
@@ -72,8 +78,8 @@
     {
       no: 7, phase: 'mbr',
       src: { file: 'hdc:mbr.asm', line: 42 },
-      what: '被选中的就是这一项 16 字节：boot=0x00、起始 CHS(0,3,0)、type=0x81、结束 CHS(0x0F,0x26,0xCB)、LBA 起始=2、扇区数=0x0001E47E=124030。',
-      why: 'type=0x81 是 MINIX/旧 Linux native 分区。LBA 起始 2 意味着分区从第 2 个扇区开始，所以分区内字节偏移 = 0x400 + N×1024 —— 磁盘面板上所有 hdc 偏移都由这一条推出来。',
+      what: "分区表第 1 项的类型为 0x81，起始 CHS 为 (0,0,3)，起始 LBA 为 2。",
+      why: "按柱面、磁头、扇区显示 CHS。扇区号从 1 起算，LBA 从 0 起算。引导标志为 0，后续按选择这个分区举例。",
       cite: 'hdc-0.11.img @0x1BE 实测 16 字节；facts.js disk.partType/partLbaStart/partSectors',
       focus: 'disk'
     },
@@ -117,40 +123,44 @@
     },
     {
       no: 13, phase: 'mbr',
+      regs: { ES: 0, BX: 0x7c00, AX: 0, IP: 0xcb, SI: null },
       src: { file: 'hdc:mbr.asm', line: 32, endLine: 35 },
       what: 'bx=0x7C00、push bx、ax=0、es=0 —— 把读盘目的地定回 0x7C00（自己原来的位置）。',
-      why: '覆盖自己也敢：此刻 MBR 已经复制到 0x600 在跑（帧 3），0x7C00 是空出来的缓冲区。下一环 Shoelace 正是被读到这里。',
+      why: "ES:BX 指向 0000:7C00。记录字节只覆盖部分控制流，不能用副本的存在断定当前指令地址。",
       cite: 'hdc:mbr.asm 32–35 行（bb 00 7c / 53 / b8 00 00 / 8e c0）'
     },
     {
       no: 14, phase: 'mbr',
+      regs: { AX: 0x201, IP: 0xd4 },
       src: { file: 'hdc:mbr.asm', line: 36 },
       what: 'mov ax,#0x0201 —— AH=02（读盘功能号）、AL=01（一次只读 1 个扇区）。',
-      why: '所以 1024B 的分区引导块不是一次读进来的：第一扇区由 MBR 读，第二个扇区由 Shoelace 自己读（阶段 2 帧 19）。这条决定了后面几帧的扇区数。',
+      why: "AX 只说明请求读一个扇区。后续如何取得引导块剩余内容仍需更多指令。",
       cite: 'hdc:mbr.asm 36 行（b8 01 02）；image-analysis §5.4 步骤 3、§5.4 步骤 5'
     },
     {
       no: 15, phase: 'mbr',
+      regs: { IP: 0xd7 },
       src: { file: 'hdc:mbr.asm', line: 37, endLine: 40 },
-      what: '磁头/扇区/柱面与盘号全部从内存里取：si=es:[bx+1]、cl=es:[bx+2]、ch=es:[bx+3]、dl=[0x0146]。',
-      why: '注意 es 已经是 0（帧 13），bx=0x7C00，所以 es:[bx+n] 就是 0x7C00 起那几个字节 —— 参数直接从被读进来的引导块头部拿，而不是硬编码 CHS。',
+      what: "从 ES:[SI+1]、ES:[SI+2]、ES:[SI+3] 依次读 DH、CL、CH，再从 [0x0146] 恢复 DL。",
+      why: "BX 是目的偏移。缺失的控制流使此刻 SI 的绝对值无法确认，下一步按分区表第 1 项演示。",
       cite: 'hdc:mbr.asm 37–40 行（26 8a 74 01 / 26 8a 4c 02 / 26 8a 6c 03 / 8a 16 46 01）'
     },
     {
-      no: 16, phase: 'mbr',
+      no: 16, evidence: 'example', phase: 'mbr',
+      regs: { IP: 0xe7, CX: 3, DX: 0x80 },
       src: { file: 'hdc:mbr.asm', line: 41 },
-      what: 'jmpf es:[0x004C] —— 把 INT 13h 的向量从 0:0x4C 取出来直接远跳，等效于调 INT 13h 读那 1 个扇区。',
-      why: '整段 MBR 里没有一条 cd 13。绕开 int 就不用压标志位/查中断表，是 1989 年引导程序常见的省字节省时间写法；但语义上仍是"BIOS 读盘服务"。',
+      what: "通过 ES:[0x004C] 远跳到 INT 13h 向量指定的入口。",
+      why: "以读取第一个分区的引导扇区为例。远跳本身不会像 INT 那样压入中断返回现场。",
       cite: 'hdc:mbr.asm 41 行（26 ff 2e 4c 00）；全扇区扫描确认 0x00–0x1BD 内无 cd 13',
-      disk: { dev: 0x80, ah: 0x02, lba: 2, chs: [0, 0, 3], count: 1, to: 0x7c00,
+      disk: { op: 'bios', dev: 0x80, ah: 0x02, lba: 2, chs: [0, 0, 3], count: 1, to: 0x7c00,
               note: '读分区第一个扇区（=分区引导块前半）→ 0x7C00' },
       focus: 'disk'
     },
     {
-      no: 17, phase: 'mbr',
+      no: 17, evidence: 'example', phase: 'mbr',
       src: { file: 'hdc:mbr.asm', line: 41 },
-      what: '扇区 2 的 512B 落到 0x7C00，MBR 跳过去 —— 控制权交给 Shoelace，MBR 自己已被覆盖。',
-      why: '链式引导的固定协议：每一环都把下一环放到 0x7C00 再跳。Image 里的 bootsect 之所以到死都以为自己在 0x7C00，就是被这条协议绑住的（它后面还要把自身搬到 0x90000）。',
+      what: "按上述读盘成功的情形，分区的首扇区覆盖 0x7C00 的 MBR。",
+      why: "接下来查看这个位置的 Shoelace 代码。返回与跳转路径没有完整轨迹。",
       cite: 'docs/linux-0.11-image-analysis.md §5.4 步骤 3、§5.6',
       phys: { drop: ['mbr'], upsert: [
         { name: 'shoelace-1', start: 0x07c00, size: 512, color: 'boot', label: 'Shoelace 第一段（分区引导块前半）', from: 'hdc 0x400' }

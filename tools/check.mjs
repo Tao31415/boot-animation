@@ -8,8 +8,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(HERE, '..', '..');
-const B = (...p) => path.join(ROOT, 'boot-animation', ...p);
+// 以本脚本所在项目为根目录。旧版多退了一层并再拼 `boot-animation`，
+// 只在某个上级仓库恰好有同名目录时才会读到正确的工作树。
+const ROOT = path.dirname(HERE);
+const B = (...p) => path.join(ROOT, ...p);
 
 globalThis.window = globalThis;
 

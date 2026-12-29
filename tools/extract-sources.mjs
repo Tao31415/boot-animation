@@ -28,8 +28,22 @@ const EXPECTED_LINES = {
 const wanted = JSON.parse(readFileSync(path.join(HERE, 'wanted-sources.json'), 'utf8'));
 const sources = {};
 const problems = [];
+// Rebuild annotations from recorded bytes when the original disk and
+// source tree are unavailable. Never silently fall back in normal mode.
+const recorded = process.argv.includes('--from-bundle');
+const previous = recorded ? JSON.parse(readFileSync(OUT, 'utf8')
+  .split('window.L011_SOURCES = ')[1].trim().replace(/;$/, '')) : null;
+if (recorded) console.log('仅复用内置源码与记录字节，未核对原始镜像或外部源码树');
 
 for (const rel of wanted) {
+  if (recorded) {
+    sources[rel] = previous[rel];
+    if (!sources[rel] || sources[rel].firstLine !== 1 ||
+        (EXPECTED_LINES[rel] && sources[rel].lines.length !== EXPECTED_LINES[rel])) {
+      problems.push(rel + ' 内置源码缺失或行数不符');
+    }
+    continue;
+  }
   const abs = path.join(L, rel);
   let text;
   try {
@@ -70,17 +84,17 @@ const DISASM = {
     { off: 0x07, bytes: 'bc 00 7c', text: 'mov  sp, #0x7C00' },
     { off: 0x0A, bytes: 'b8 c0 07', text: 'mov  ax, #0x07C0' },
     { off: 0x0D, bytes: '8e d8',    text: 'mov  ds, ax' },
-    { off: 0x0F, bytes: '80 ca 80', text: 'or   dl, #0x80        ! 引导盘号 -> 硬盘 0x80' },
+    { off: 0x0F, bytes: '80 ca 80', text: 'or   dl, #0x80        ! 置 DL 最高位' },
     { off: 0x12, bytes: '88 16 46 01', text: 'mov  [0x0146], dl' },
     { off: 0x16, bytes: 'be 00 00', text: 'mov  si, #0x0000' },
     { off: 0x19, bytes: 'bf 00 06', text: 'mov  di, #0x0600      ! 把自己搬到 0:0x0600' },
     { off: 0x1C, bytes: 'b9 00 01', text: 'mov  cx, #0x0100' },
     { off: 0x1F, bytes: 'fc',       text: 'cld' },
-    { off: 0x20, bytes: 'f2 a5',    text: 'repnz movsb' },
+    { off: 0x20, bytes: 'f2 a5',    text: 'repne movsw' },
     { off: 0x22, bytes: 'bb f4 00', text: 'mov  bx, #0x00F4' },
-    { off: 0x25, bytes: 'e8 1f 01', text: 'call #0x011F' },
+    { off: 0x25, bytes: 'e8 1f 01', text: 'call #0x0147' },
     { off: 0x28, bytes: 'be be 01', text: 'mov  si, #0x01BE      ! 分区表起始' },
-    { off: 0x2B, bytes: 'b3 01',    text: 'mov  bl, #0x01        ! 找第 1 个分区，不看 boot 标志' },
+    { off: 0x2B, bytes: 'b3 01',    text: 'mov  bl, #0x01        ! BL = 1' },
     { off: 0x2D, bytes: 'b0 20',    text: 'mov  al, #0x20' },
     { off: 0x2F, bytes: '3a 1e bd 01', text: 'cmp  bl, [0x01BD]' },
     { off: 0x33, bytes: '75 02',    text: 'jne  #0x0037' },
@@ -89,9 +103,9 @@ const DISASM = {
     { off: 0xCF, bytes: 'b8 00 00', text: 'mov  ax, #0x0000' },
     { off: 0xD2, bytes: '8e c0',    text: 'mov  es, ax' },
     { off: 0xD4, bytes: 'b8 01 02', text: 'mov  ax, #0x0201    ! AH=02 读扇区, AL=01 扇区数' },
-    { off: 0xD7, bytes: '26 8a 74 01', text: 'mov  si, es:[bx+0x01]' },
-    { off: 0xDB, bytes: '26 8a 4c 02', text: 'mov  cl, es:[bx+0x02]' },
-    { off: 0xDF, bytes: '26 8a 6c 03', text: 'mov  ch, es:[bx+0x03]' },
+    { off: 0xD7, bytes: '26 8a 74 01', text: 'mov  dh, es:[si+0x01]' },
+    { off: 0xDB, bytes: '26 8a 4c 02', text: 'mov  cl, es:[si+0x02]' },
+    { off: 0xDF, bytes: '26 8a 6c 03', text: 'mov  ch, es:[si+0x03]' },
     { off: 0xE3, bytes: '8a 16 46 01', text: 'mov  dl, [0x0146] ! 之前 or dl,0x80 存下的引导盘号' },
     { off: 0xE7, bytes: '26 ff 2e 4c 00', text: 'jmpf es:[0x004C] ! 整段没有 cd 13：直接跳进 INT 13h 的向量' },
     { off: 0x7E, bytes: 'b8 00 00', text: 'mov  ax, #0x0000' },
@@ -108,31 +122,35 @@ const DISASM = {
     { off: 0x1BE, bytes: '00 00 03 00 81 0f 26 cb 02 00 00 00 7e e4 01 00', text: 'dw   分区表项 1   ! boot=0x00(非活动!) type=0x81 LBA=2 扇区数=0x0001E47E=124030' },
   ] },
   'hdc:shoelace.asm': { base: 0x0400, at: 'hdc-0.11.img block 0（分区引导块）', lines: [
-    { off: 0x00, bytes: 'eb 29', text: 'jmp  #0x002B      ! 跳过下面的名字与 BPB' },
-    { off: 0x02, bytes: '99 53 68 6f 65 4c 61 63 65 00', text: 'cwd / 53 68 6f...   ! 数据："ShoeLace" + 00，不是代码' },
-    { off: 0x2B, bytes: 'ea 30 00 c0 07', text: 'jmpf #0x0030, $0x07C0   ! 跳到 0x7C00 处继续（自己已被 BIOS 放在那）' },
+    { off: 0x00, bytes: 'eb 29', text: 'jmp  #0x002B      ! 跳过头部数据' },
+    { off: 0x02, bytes: '99 53 68 6f 65 4c 61 63 65 00', text: 'db   99 53 68 6f...   ! 数据："ShoeLace" + 00，不是代码' },
+    { off: 0x2B, bytes: 'ea 30 00 c0 07', text: 'jmpf #0x0030, $0x07C0   ! 线性 0x7C30' },
     { off: 0x30, bytes: '8c c8', text: 'mov  ax, cs' },
-    { off: 0x32, bytes: '8e d8', text: 'mov  ds, ax       ! ds = ss = cs = 0x7C0' },
+    { off: 0x32, bytes: '8e d8', text: 'mov  ds, ax       ! DS = CS' },
     { off: 0x34, bytes: '8e d0', text: 'mov  ss, ax' },
     { off: 0x36, bytes: 'bc 00 84', text: 'mov  sp, #0x8400' },
     { off: 0x39, bytes: '88 16 02 00', text: 'mov  [0x0002], dl   ! 存下引导盘号' },
-    { off: 0x3D, bytes: 'f6 c2 80', text: 'test dh, #0x80' },
+    { off: 0x3D, bytes: 'f6 c2 80', text: 'test dl, #0x80' },
     { off: 0x40, bytes: '74 29', text: 'je   #0x006B' },
     { off: 0x7C, bytes: 'b8 01 00', text: 'mov  ax, #0x0001' },
-    { off: 0x83, bytes: 'cd 13', text: 'int  #0x13        ! 读盘' },
-    { off: 0x87, bytes: 'bb fe 01', text: 'mov  bx, #0x01FE  ! 目的偏移 0x1FE -> 线性 0x7DFE' },
+    { off: 0x83, bytes: 'cd 13', text: 'int  #0x13        ! 参数未核实' },
+    { off: 0x87, bytes: 'bb fe 01', text: 'mov  bx, #0x01FE  ! 出现在上述中断之后' },
     { off: 0xA9, bytes: '9a 00 00 00 10', text: 'lcall $0x1000, $0x0000  ! 目标线性 0x10000 = /Image 的 bootsect' },
-    { off: 0x1FE, bytes: '55 aa', text: 'dw   #0xAA55      ! 第二扇区末尾签名' },
+    { off: 0x1FE, bytes: '55 aa', text: 'dw   #0xAA55      ! 首扇区末尾签名' },
   ] },
 };
 
 function hexBytes(rel) {
-  const buf = readFileSync(path.join(ROOT, 'hdc-0.11.img'));
+  const buf = recorded ? null : readFileSync(path.join(ROOT, 'hdc-0.11.img'));
   const spec = DISASM[rel];
   const ordered = spec.lines.slice().sort((a, b) => a.off - b.off);   // 按偏移排，行号才符合阅读顺序
-  return ordered.map((l) => {
+  if (recorded && previous[rel].lines.length !== ordered.length) throw new Error(rel + ' 字节记录数变了');
+  return ordered.map((l, i) => {
     const abs = spec.base + l.off;
-    const real = Array.from(buf.subarray(abs, abs + l.bytes.split(' ').length))
+    const prefix = '0x' + l.off.toString(16).padStart(4, '0') + '  ';
+    if (recorded && !previous[rel].lines[i].startsWith(prefix)) throw new Error(rel + ' 偏移不符 ' + prefix);
+    const real = recorded ? previous[rel].lines[i].slice(prefix.length, prefix.length + Math.max(29, l.bytes.length)).trim()
+      : Array.from(buf.subarray(abs, abs + l.bytes.split(' ').length))
       .map((x) => x.toString(16).padStart(2, '0')).join(' ');
     if (real !== l.bytes) {
       problems.push(`${rel} +0x${l.off.toString(16)}: 字节实得 ${real} 注解写的 ${l.bytes}`);

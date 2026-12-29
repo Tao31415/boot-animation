@@ -57,6 +57,19 @@
   //   _end   = 0x22f50                           → .bss 终点，也是 start_buffer 的下界
   // 旧版把 kernel-text 画到 0x1EAC4、kernel-data 从 0x1EAC4 起，是因为把 .bss 里的变量
   // memory_end（System.map: 0001eac4 b memory_end）当成了段边界 —— 它只是个 int，不是段首。
+  // Simplified 16 MiB example, highest free frame first. Only the
+  // contiguous low part is drawn when execve leaves holes above it.
+  L011.freePages = function (depth, holes) {
+    return { name: 'free-pages', start: 0x400000, size: 0xc00000 - depth * 4096, color: 'free',
+      label: '连续空闲页框（示意，高端向下）' + (holes ? '，上方另有 ' + holes + ' 个空闲页' : ''),
+      from: 'mm/memory.c:63–83 · 只模拟讲解涉及的分配' };
+  };
+  L011.INITIAL_TASK = { upsert: [{ pid: 0, name: 'init_task', state: 'RUN',
+        vm: { text: { start: 0x00000, size: 0x1B000 }, data: { start: 0x1B000, size: 0x1EAA1 - 0x1B000 },
+              bss: { start: 0x1EAA1, size: 0x22F50 - 0x1EAA1 }, heap: { start: 0, size: 0 }, stack: { top: 0x21E80, size: 4096 } },
+        pages: [{ l: 0, pte: 0x00000007, pa: 0x00000, perm: 'rw-' },
+                { l: 0x21, pte: 0x00021007, pa: 0x21000, perm: 'rw-' }] }] };
+
   L011.KERNEL_MEM = [
     { name: 'kernel-text', start: 0x00000, size: 0x1B000, color: 'sys',
       label: '内核正文 0x00000–0x1B000（head.s 起，含最前面 4 张页表与 pg_dir 的落点；末个 .text 符号 memchr=0x18503）', from: 'setup do_move' },
@@ -77,10 +90,21 @@
     // 需要在 verify.js 的 OVERLAP_OK 里加 ['kernel-bss','mem-map'] 这一对。
     { name: 'mem-map', start: 0x1F660, size: 3840, color: 'sys',
       label: 'mem_map[] = 0x1F660 + 3840 字节（mm/memory.c:44-46,57：PAGING_MEMORY=15MB、PAGING_PAGES=3840，一个字节管一个页框）—— 它就住在内核 .bss 里', from: 'mem_init(4MB,16MB)' },
-    // get_free_page 的真实扫描方向是"从内存高端往下"（mm/memory.c:63-83 的
-    // `std` + `repne scasb`，从 mem_end 那一侧找第一个非 0 字节再退回去），
-    // 面板为了看得见"池底上抬"把它反着画成从 0x400000 往上抬 —— 是画法，不是事实。
-    { name: 'free-pages', start: 0x400000, size: 0x1000000 - 0x400000, color: 'free',
-      label: '页框池 0x400000–0x1000000（示意：真实 get_free_page 从内存高端往下扫，mm/memory.c:63-83 的 std;repne scasb；面板反着画成池底上抬）', from: 'mem_init' }
+    L011.freePages(0)
   ];
+  L011.kernelMemAt = function (depth) {
+    return L011.KERNEL_MEM.map(function (r) {
+      return r.name === 'free-pages' ? L011.freePages(depth) : r;
+    });
+  };
+  L011.mapping = function (logical, index, use, writable) {
+    var pa = 0x1000000 - (index + 1) * 4096;
+    return { l: logical, pa: pa, pte: pa | (writable === false ? 5 : 7), use: use };
+  };
+  L011.shellVM = {
+    text: { start: 0, size: 0x41000 }, data: { start: 0x41000, size: 0x4000 },
+    bss: { start: 0x45000, size: 0x1bb8 }, heap: { start: 0x46bb8, size: 0 },
+    stack: { top: 0x4000000, size: 4096 }
+  };
+  L011.shellPages = [L011.mapping(0, 5, 'text'), L011.mapping(0x3fff, 4, 'stack')];
 })();

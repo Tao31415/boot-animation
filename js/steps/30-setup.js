@@ -23,18 +23,18 @@
   S.push(
     /* ============================================================ 锚点：进 setup */
     {
+      action: "远跳到 9020:0000，开始执行 setup。",
       no: 72, phase: 'setup', anchor: true, mode: 'real', memWindow: 'low', tag: 'verified', focus: 'mem',
       src: { file: 'boot/setup.s', line: 36, endLine: 37, expect: 'mov ax,#INITSEG' },
       what: 'bootsect 末尾的 `jmpi 0,SETUPSEG` 把 CPU 送到 CS=0x9020、IP=0（线性 0x90200）—— setup 接手。第一行就是 `mov ax,#INITSEG / mov ds,ax`：ds=0x9000，因为下面所有参数都要按 [0]、[2]、[4]… 写进 0x90000:0x0000。本阶段 34 帧干四件事：一串 BIOS 中断探参（73–82）、把 system 从 0x10000 搬到 0x00000（83–92）、lidt/lgdt + 8042 开 A20（93–100，GDT 内容回头看 101–104）、lmsw 开保护模式跳 0x0（105）。屏幕上此刻仍然只有 bootsect 那一句 "Loading system ..." 和它自带的两个 CR LF —— 也就是 L0 有字、L1 空、光标停在 (2,0)，本阶段一个字都不往屏上写（帧 89 的 why 讲了为什么连那行字都动不到），"Partition table ok." 要到阶段 8 帧 229 才出现。',
-      why: '入口值是能从源码算完的：`jmpi` 的第二操作数直接进 CS，所以是 0x9020 而不是 0x9000:0x0200（同一个写法在 :191 的 `jmpi 0,8` 里更明显）。DS/SS=0x9000、SP=0xFF00 是 bootsect 的 go: 留下的；ES=0x4000 而不是 0x1000 —— read_it 只在跨 64KB 时把 es 加 0x1000 并把 bx 清 0，返回发生在 `cmp ax,#ENDSEG` 不成立那一刻（ENDSEG=SYSSEG+SYSSIZE=0x4000），所以退出来 ES 正好 0x4000、BX=0；AX=0x0301 是 :118 `mov ax,root_dev` 读回来的那一格 —— 源码 :43 的字面量写 0x306，但 0x901FC（=Image 偏移 0x1FC）实测 `01 03` = 0x0301，动画一律按实际加载值显示，理由见帧 63/70。**只有 CX 和 DX 是占位**：CX 是 read_it 里 `shl cx,#9` 的残留，不跑一遍模拟器不知道；DX 的低字节被 bootsect 一路写死成 0（:68 `mov dx,#0x0000`、:83 `mov dl,#0x00`、:209 `mov dl,#0`，注意 :83-88 那次 INT 13h AH=08h 读磁盘几何用的也是 drive 0，MBR 传下来的 0x80 它压根没用），但高字节 DH 是那次调用返回的最大磁头号，本机没实测。两个都不参与本阶段的读数：setup 每次用 CX 前都先赋值（:72、:100、:122），DX 则在帧 73 的 INT 10h 里整个被换成光标行列、又在 :91 被 `mov dl,#0x81` 改写。SI/DI=0 来自 bootsect.s:52-53 的 sub si,si/sub di,di，之后没人动过。（ES 若与上一阶段末帧显示的不同，以本帧为准：bootsect 在 :107-108 之后只有 read_it 会改 es，它退到 `es==ENDSEG=0x4000` 才 ret，:110-139 之间再没有任何写 es 的指令。）',
+      why: "从软盘装入的 setup 从 0x90200 开始运行。ES 仍保留 read_it 退出时的 0x4000，接下来 setup 将自行设置所需段寄存器。",
       cite: 'boot/setup.s:17-19（INITSEG/SYSSEG/SETUPSEG）、:31 entry start、:36-37；boot/bootsect.s:139（jmpi 0,SETUPSEG）、:57-62（DS/SS=0x9000、SP=0xFF00）、:38-39,89-90,107-110,151-160,192-196（ES 走 0x9000→0x1000→ENDSEG=0x4000，BX 归 0）、:43,118,133（AX = root_dev，实测 0x0301）、:52-53,68,83-88,209（SI=DI=0；DL 一路写死 0，读磁盘几何用的是 INT 13h AH=08h 且 drive=0）；实测 ./Image 偏移 0x200–0x337：setup 2048B 里只有 312B 有内容，gdt 在其中的 0x114；实测 Image 0x1FC = 01 03',
       regs: { CS: 0x9020, IP: 0x0000, DS: 0x9000, ES: 0x4000, SS: 0x9000, SP: 0xFF00,
               AX: 0x0301, BX: 0x0000, CX: 0x0000, DX: 0x0000, SI: 0x0000, DI: 0x0000 },
       phys: { upsert: [
-        { name: 'int-vector', start: 0x00000, size: 1024, color: 'lo', label: 'INT 向量表 + BIOS 数据区', from: 'BIOS' },
+        { name: 'int-vector', start: 0x00000, size: 1024, color: 'lo', label: 'INT 向量表', from: 'BIOS' },
         { name: 'bios-data', start: 0x00400, size: 512, color: 'lo', label: 'BIOS 数据区', from: 'BIOS' },
-        { name: 'mbr-reloc', start: 0x00600, size: 512, color: 'lo', label: 'MBR 自我复制到 0:0x600', from: 'MBR repnz movsb' },
-        { name: 'image-bootsect', start: 0x07c00, size: 512, color: 'boot', label: 'bootsect 的原副本（/Image 头 512B，早已不在此执行）', from: '/Image 头 512B' },
+        { name: 'image-bootsect', start: 0x7c00, size: 512, color: 'boot', label: '软盘引导扇区', from: 'Image' },
         { name: 'system@0x10000', start: 0x10000, size: 125601, color: 'sys', label: 'head.s + system（bootsect 从软盘 A 读入的那次构建）—— 125601B，System.map 就是它的；与 hdc 里旧构建的 125440 是两份东西（帧 42）', from: 'Image 0xA00–末尾' },
         { name: 'bootsect@0x90000', start: 0x90000, size: 512, color: 'boot', label: 'bootsect（新家，已跑完）—— 等 setup 来覆盖', from: 'rep movw 自 0x7C00' },
         { name: 'setup@0x90200', start: 0x90200, size: 2048, color: 'set', label: 'setup 正在这里执行', from: 'Image 0x200–0x9FF' }
@@ -46,6 +46,7 @@
 
     /* ==================================================== 73–82：BIOS 探参，逐条写参数块 */
     {
+      action: "读取光标位置，写入引导参数区。",
       no: 73, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 38, endLine: 41, expect: 'mov ah,#0x03' },
       what: '第 1 条：`mov ah,#0x03 / xor bh,bh / int 0x10` 读第 0 页的光标位置，BIOS 把行放 DH、列放 DL，回来 `mov [0],dx` 写进 0x90000:0x0000 —— 于是 0x90000=列、0x90001=行。参数块从这一帧起盖在已经跳走的 bootsect 身上，所以 drop 掉 bootsect@0x90000。',
@@ -59,6 +60,7 @@
       focus: 'mem'
     },
     {
+      action: "调用 INT 15h 获取扩展内存大小。",
       no: 74, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 44, endLine: 46, expect: 'mov ah,#0x88' },
       what: '第 2 条：`int 0x15` 配 AH=88h 问 BIOS "1MB 以上还有多少连续内存"，返回 AX=KB 数，`mov [2],ax` 存进 0x90002。本机 EXT_MEM_K=15360 KB = 15MB，加上低端那 1MB 就是 16MB。',
@@ -72,6 +74,7 @@
       focus: 'mem'
     },
     {
+      action: "查询当前视频模式与屏幕列数。",
       no: 75, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 50, endLine: 53, expect: 'mov ah,#0x0f' },
       what: '第 3 条：AH=0Fh 的 INT 10h 读当前视频状态 —— AL=模式、AH=窗口列数、BH=显示页、BL=彩色模式 —— 回来两条 `mov [4],bx` 和 `mov [6],ax`，即 0x90004 存页号、0x90006 存"模式+列数"这一个字。',
@@ -85,6 +88,7 @@
       focus: 'mem'
     },
     {
+      action: "查询 EGA/VGA 显示参数。",
       no: 76, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 57, endLine: 62, expect: 'mov ah,#0x12' },
       what: '第 4 条：AH=12h、BL=10h 的 INT 10h 是 EGA/VGA 专属查询（老 MDA/CGA 会返回别的东西），三个返回值连着写进 [8]、[10]、[12]，即 0x90008/0x9000A/0x9000C 共 6 字节。',
@@ -97,6 +101,7 @@
       focus: 'mem'
     },
     {
+      action: "从 BIOS 向量表定位并复制第一块硬盘的参数。",
       no: 77, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 66, endLine: 74, expect: 'mov ax,#0x0000' },
       what: '第 5 条不问 BIOS，而是抄 BIOS 内存：`mov ax,#0x0000 / mov ds,ax` 先把 ds 归零，`lds si,[4*0x41]` 从线性 0x0104（= INT 41h 的向量槽）取出 far pointer —— LDS 一条指令同时装载 ds 和 si —— 然后 es=INITSEG、di=0x0080、cx=0x10，`rep movsb` 把 BIOS 里那块 16 字节的硬盘 0 参数表抄到 0x90080。',
@@ -110,6 +115,7 @@
       focus: 'mem'
     },
     {
+      action: "复制第二块硬盘的参数表，稍后检查设备是否存在。",
       no: 78, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 78, endLine: 86, expect: 'mov ax,#0x0000' },
       what: '第 6 条：同一套动作抄硬盘 1 —— `lds si,[4*0x46]` 读线性 0x0118（INT 46h 的向量槽）拿 hd1 参数表，di=0x0090、cx=0x10，`rep movsb` 抄到 0x90090。',
@@ -123,17 +129,19 @@
       focus: 'mem'
     },
     {
-      no: 79, phase: 'setup', tag: 'inferred',
+      action: "查询第二块硬盘的类型，这一步不读扇区。",
+      no: 79, evidence: 'example', phase: 'setup', tag: 'inferred',
       src: { file: 'boot/setup.s', line: 90, endLine: 95, expect: 'mov ax,#0x01500' },
       what: '第 7 条是本文件里唯一一次 INT 13h：`mov ax,#0x01500` 即 AH=15h（"取驱动器类型"）、AL=0，`mov dl,#0x81` 指定第二块硬盘，`int 0x13` 问一句"hd1 到底在不在"；`jc no_disk1` 是 BIOS 直接报错就走，`cmp ah,#3 / je is_disk1` 是 BIOS 报了 3 才认这块盘。源码注释就一句 "Check that there IS a hd1 :-)"。',
       why: '为什么整帧 inferred：(1) AX=0x01500 → AH=15h 是字节算出来的硬事实，但 AH=15h 的返回码含义属 BIOS 规范、本仓库无从实测，"AH==3 才算 hd1 在位"只能按代码的控制流这么读；(2) 返回到 CF/AH 的实际值机器相关，不填。DX 也只有低字节 0x81 由 :91 写死，高字节 DH 还是帧 73 那次 INT 10h 返回的光标行号（未实测），顶栏按 0x0081 显示。顺带纠正一个流传很广的说法（也是本次补帧任务摘要里的说法）：0.11 里用 INT 13h **AH=08h** 读磁盘几何的是 bootsect（boot/bootsect.s:83-88，而且它把 DL 写死成 0），setup 里唯一的 INT 13h 就是这里的 AH=15h 在位探测，磁盘参数则是帧 77/78 从 BIOS 参数表抄来的。本仓库的 hdc-0.11.img 只挂了一块盘，所以实验机器上多半跳去 no_disk1 —— 但这也是推的。',
       cite: 'boot/setup.s:88-95；boot/bootsect.s:83-88（AH=08h 在那儿）；对照 boot/setup.s:64-86（磁盘参数其实来自 BIOS 参数表）；推断依据=源码控制流 jc/cmp ah,#3/je is_disk1，返回码语义属 BIOS 规范未实测',
       regs: { AX: 0x1500, DX: 0x0081 },
-      disk: { dev: 0x81, ah: 0x15,
+      disk: { op: 'bios', dev: 0x81, ah: 0x15,
               note: 'INT 13h AH=15h 问第二块硬盘在不在 —— 不传数据，只拿 CF/AH；决定 [0x0090] 那 16 字节留不留' },
       focus: 'disk'
     },
     {
+      action: "若第二块硬盘不存在，清零对应的 16 字节。",
       no: 80, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 96, endLine: 103, expect: 'no_disk1:' },
       what: '没有 hd1 就把刚抄来的表抹掉：es=INITSEG、di=0x0090、cx=0x10、ax=0x0000，`rep stosb` 往 0x90090 写 16 个 0。is_disk1: 是个空标号，两条路在这儿合流。',
@@ -145,9 +153,10 @@
         { name: 'boot-param', start: 0x90000, size: 512, color: 'set',
           label: 'boot 参数块（setup 逐条填写）', from: 'setup :102-103 rep stosb 清零 [0x0090]' }
       ] },
-      focus: 'mem'
+      focus: 'disk'
     },
     {
+      action: "检查保存在 0x90000 附近的引导参数。",
       no: 81, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 9, endLine: 12 },
       what: '探参结束，0x90000–0x901FF 这 512B 现在的样子：[0x00] 光标列/行、[0x02] EXT_MEM_K=15360、[0x04] 显示页+列数、[0x06] 视频模式+窗口宽、[0x08]/[0x0A]/[0x0C] EGA 三项、[0x80–0x8F] hd0 参数表、[0x90–0x9F] hd1 参数表（可能整 16 字节为 0）、[0x1FC] root_dev=0x0301。剩下没被写过的地方还是 bootsect 那 512B 的机器码。',
@@ -160,6 +169,7 @@
       focus: 'mem'
     },
     {
+      action: "CLI 关闭可屏蔽中断，准备搬移内核。",
       no: 82, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 108, expect: 'cli' },
       what: '`cli` —— 注释原文 "no interrupts allowed !"。从这里一直到内核自己开中断（init/main.c:136 的 `sti();`，上一行注释还特意写 "Interrupts are still disabled"），中间隔着搬 512KB、换 GDT、开 PE、建 IDT，全程不许有中断进来。',
@@ -170,6 +180,7 @@
 
     /* ============================================== 83–92：do_move 把 system 搬到 0 */
     {
+      action: "准备按 64 KB 为单位搬移 system。",
       no: 83, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 112, endLine: 113, expect: 'mov ax,#0x0000' },
       what: '搬家前的两行：`mov ax,#0x0000` 给出第一轮的目的段（es=0 → 线性 0x00000），`cld` 把 DF 清 0 让 movs 的地址往前涨。注释："first we move the system to it\'s rightful place"。',
@@ -179,16 +190,20 @@
       focus: 'mem'
     },
     {
+      action: "第 1 轮搬移。将 0x10000 起的 64 KB 复制到 0x00000。",
+      transfer: { from: 0x10000, to: 0x0, bytes: 65536 },
       no: 84, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: 'do_move 第 1 轮：`mov es,ax` → es=0x0000（目的地 0x00000），`add ax,#0x1000` → ax=0x1000，`cmp ax,#0x9000` 不等 → `mov ds,ax` → ds=0x1000（源 0x10000），di=si=0、cx=0x8000 → `rep movsw` 一次搬 32768 个字 = 65,536 字节：0x10000–0x1FFFF → 0x00000–0x0FFFF。内存条上第一格落定。',
-      why: '为什么正着搬不会自我覆盖：每一轮的目的地段正好是"源段 - 0x10000"，读 0x10000+k·0x10000 写 0+k·0x10000，写的地方永远还没被读过 —— 整个循环不需要临时缓冲区，也不需要倒序。代价是第一轮就把 0x00000–0x0FFFF 盖成内核正文，也就是说 BIOS 的 1KB 中断向量表、BIOS 数据区、MBR 复制品、还有 0x7C00 那份 /Image bootsect 副本，全在这一刻被物理压掉了。低 1KB 那三个区域暂时留在面板上（verify.js V3 的白名单承认这种"同址二次利用"，谁盖谁写在这几帧的 why 里），但 image-bootsect 不在白名单里，只能按事实当场 drop —— 它确实没了。',
-      cite: 'boot/setup.s:114-125；verify.js OVERLAP_OK（system@0x00000 与 int-vector/bios-data/mbr-reloc 同址）；spec:design §十 风险 3',
+      why: "从 0x10000 向低地址搬移，目标比源低 64 KB。第一次复制即覆盖低端的中断向量、BIOS 数据和 0x7C00 的旧引导扇区。图中向量和数据区暂作地址参照。",
+      cite: 'boot/setup.s:114-125；verify.js OVERLAP_OK（system@0x00000 与 int-vector/bios-data 同址）；spec:design §十 风险 3',
       regs: { ES: 0x0000, AX: 0x1000, DS: 0x1000, CX: 0x8000, SI: 0x0000, DI: 0x0000 },
       phys: { upsert: [ moved(1, 'system 第 1 轮落位：0x00000–0x0FFFF（64KB）') ], drop: ['image-bootsect'] },
       focus: 'mem'
     },
     {
+      action: "第 2 轮搬移。将 0x20000 起的 64 KB 复制到 0x10000。",
+      transfer: { from: 0x20000, to: 0x10000, bytes: 65536 },
       no: 85, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 2 轮：es=0x1000（目的地 0x10000）← ds=0x2000（源 0x20000），又是 65,536 字节。**这一轮搬完，system 的 125,601 字节全部到位**：尾巴 0x20000–0x2EAA0 那 60,065 字节落到 0x10000–0x1EAA0，所以源侧那块已经没有有效内容了 → drop system@0x10000。',
@@ -199,6 +214,8 @@
       focus: 'mem'
     },
     {
+      action: "第 3 轮搬移。将 0x30000 起的 64 KB 复制到 0x20000。",
+      transfer: { from: 0x30000, to: 0x20000, bytes: 65536 },
       no: 86, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 3 轮：es=0x2000（目的地 0x20000）← ds=0x3000（源 0x30000）。**从这一轮起，搬的已经不是 system 了** —— 0x2EAA1 往上没有任何内核字节，抄到 0x20000–0x2FFFF 的是"镜像之外的东西"：0x30000–0x3FFFF 是 bootsect 按 SYSSIZE 硬读满 192KB 时多读进来的盘上后续扇区，再往上才是从没被写过的 RAM。',
@@ -209,6 +226,8 @@
       focus: 'mem'
     },
     {
+      action: "第 4 轮搬移。将 0x40000 起的 64 KB 复制到 0x30000。",
+      transfer: { from: 0x40000, to: 0x30000, bytes: 65536 },
       no: 87, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 4 轮：es=0x3000 ← ds=0x4000，0x40000–0x4FFFF → 0x30000–0x3FFFF。累计已写 0x00000–0x3FFFF，即 256 KB。',
@@ -219,6 +238,8 @@
       focus: 'mem'
     },
     {
+      action: "第 5 轮搬移。将 0x50000 起的 64 KB 复制到 0x40000。",
+      transfer: { from: 0x50000, to: 0x40000, bytes: 65536 },
       no: 88, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 5 轮：es=0x4000（目的地 0x40000）← ds=0x5000（源 0x50000）。这一轮起源已经越过 bootsect 读盘的落点：read_it 写满 SYSSEG→ENDSEG（线性 0x10000–0x3FFFF）就以 es=0x4000 退出，所以 0x50000 往上从没被任何人写过，抄下来的是原样 RAM。累计已写 0x00000–0x4FFFF（320 KB）。',
@@ -229,6 +250,8 @@
       focus: 'mem'
     },
     {
+      action: "第 6 轮搬移。将 0x60000 起的 64 KB 复制到 0x50000。",
+      transfer: { from: 0x60000, to: 0x50000, bytes: 65536 },
       no: 89, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 6 轮：es=0x5000（目的地 0x50000）← ds=0x6000（源 0x60000），0x60000–0x6FFFF → 0x50000–0x5FFFF。累计已写 6×65536 = 393,216 B = 0x00000–0x5FFFF（384 KB）。',
@@ -239,6 +262,8 @@
       focus: 'mem'
     },
     {
+      action: "第 7 轮搬移。将 0x70000 起的 64 KB 复制到 0x60000。",
+      transfer: { from: 0x70000, to: 0x60000, bytes: 65536 },
       no: 90, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 7 轮：es=0x6000（目的地 0x60000）← ds=0x7000（源 0x70000），0x70000–0x7FFFF → 0x60000–0x6FFFF。累计已写 0x00000–0x6FFFF = 448 KB。',
@@ -249,6 +274,8 @@
       focus: 'mem'
     },
     {
+      action: "第 8 轮搬移。将 0x80000 起的 64 KB 复制到 0x70000。",
+      transfer: { from: 0x80000, to: 0x70000, bytes: 65536 },
       no: 91, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 115, endLine: 125, expect: 'mov es,ax' },
       what: '第 8 轮，最后真正动手的一轮：es=0x7000（目的地 0x70000）← ds=0x8000（源 0x80000–0x8FFFF）→ 0x70000–0x7FFFF。累计已写 0x00000–0x7FFFF，正好 512 KB。源段最高读到 0x8FFFF 就收 —— 再往上 4096 字节才是 0x90000 的参数块和 0x90200 的 setup 正身，一个字节都没多碰。',
@@ -259,21 +286,23 @@
       focus: 'mem'
     },
     {
+      action: "检查搬移终点，源段到达 0x9000 时退出。",
       no: 92, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 117, endLine: 118, expect: 'cmp ax,#0x9000' },
       what: '第 9 次进 do_move：`mov es,ax` 把 es 设成 0x8000（这一轮的赋值还是发生了），`add ax,#0x1000` → ax=0x9000，`cmp ax,#0x9000` 相等 → `jz end_move`。**这一轮一次 movsw 都没执行**：循环体走 9 次，rep movsw 只跑了 8 次，共 512 KB。搬移收工，面板把区域收回真实尺寸 125,601 字节。',
-      why: '所以最终 ES=0x8000 而不是 0x9000 —— 这是 do_move 最后一次 `mov es,ax` 留下的，:129-133 的 end_move 只恢复 ds，没人再写 ES，它就这么一路带进保护模式（帧 105 的顶栏能看到）。另外这里统一撤掉低 1KB 那三个区域：int-vector(0–0x3FF)、bios-data(0x400–0x5FF)、mbr-reloc(0x600–0x7FF) 早在第 1 轮就被 system 的前 64KB 物理盖掉了，前面几帧靠 verify.js V3 的"同址二次利用"白名单跟 system@0x00000 共存，搬移结束后按事实撤走 —— 这不是 bug，正是内核能把自己的 pg_dir 放在 0x00000 的原因（head.s 下一页就接手那块地址）。',
-      cite: 'boot/setup.s:114-118,129；verify.js OVERLAP_OK 的三条 system@0x00000/int-vector|bios-data|mbr-reloc；spec:design §7.1（0x00000–0x00FFF pg_dir）；facts.js kernelFile.systemBytes=125601',
+      why: "八轮复制总计 512 KB，涵盖有效的 system 和额外空间。0x90000 的引导参数不参与搬移，内核稍后仍需读取它们。",
+      cite: 'boot/setup.s:114-118,129；verify.js OVERLAP_OK 的三条 system@0x00000/int-vector|bios-data；spec:design §7.1（0x00000–0x00FFF pg_dir）；facts.js kernelFile.systemBytes=125601',
       regs: { ES: 0x8000, AX: 0x9000 },
       phys: { upsert: [
         { name: 'system@0x00000', start: 0x00000, size: 125601, color: 'sys',
           label: 'system 搬到最低端（head.s 起，0x00000–0x1EAA0）', from: 'setup do_move ×8 轮 rep movsw' }
-      ], drop: ['int-vector', 'bios-data', 'mbr-reloc'] },
+      ], drop: ['int-vector', 'bios-data'] },
       focus: 'mem'
     },
 
     /* ==================================== 93–95：end_move + lidt idt_48 + lgdt gdt_48 */
     {
+      action: "恢复 setup 数据段，准备装入描述符表寄存器。",
       no: 93, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 130, endLine: 131, expect: 'mov ax,#SETUPSEG' },
       what: 'end_move：`mov ax,#SETUPSEG`（0x9020）+ `mov ds,ax` 把数据段恢复成 setup 自己的段 —— 因为整个 do_move 期间 ds 是"源段"（最后停在 0x8000），不恢复的话下一条 `lidt idt_48` 就会去 0x80000 附近找那张 6 字节的表。',
@@ -283,6 +312,7 @@
       focus: 'mem'
     },
     {
+      action: "LIDT 装入临时中断描述符表寄存器。",
       no: 94, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 132, expect: 'lidt idt_48' },
       what: '`lidt idt_48` 装中断描述符表寄存器：表里的内容是 :216-218 的 `idt_48: .word 0 / .word 0,0` —— limit=0、基址=0L。注释写得毫不掩饰："load idt with 0,0"。等于宣告"中断表是空的"。',
@@ -291,6 +321,7 @@
       focus: 'mem'
     },
     {
+      action: "LGDT 装入临时全局描述符表的位置与限长。",
       no: 95, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 133, expect: 'lgdt gdt_48' },
       what: '`lgdt gdt_48` 把 GDTR 装成 limit=0x800、base=0x90314。基址是 :221-222 那两行玩的小花头：`.word 0x800` + `.word 512+gdt,0x9` —— 高字 0x9 给出 0x90000，低字 512+gdt 里的 512(=0x200) 补上 setup 在自己段内的起点，gdt 是它在 setup 里的偏移 0x114，合起来 0x90000+0x200+0x114 = 0x90314。',
@@ -301,6 +332,7 @@
 
     /* ==================================== 96–100：8042 键盘控制器 / 打开 A20 */
     {
+      action: "等待 8042 输入缓冲区清空。",
       no: 96, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 137, expect: 'call empty_8042' },
       what: '开始动 8042 键盘控制器。第一次 `call empty_8042` 只是"等到命令队列空"：例程本体在 :196-201 —— `in al,#0x64` 读状态端口，`test al,#2` 问"输入缓冲满不满"，`jnz empty_8042` 满就再转一圈，`ret` 出来。',
@@ -310,6 +342,7 @@
       focus: 'mem'
     },
     {
+      action: "向 8042 发送写输出端口命令 0xD1。",
       no: 97, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 138, endLine: 139, expect: 'mov al,#0xD1' },
       what: '`mov al,#0xD1 / out #0x64,al`：往 8042 的**命令**端口 0x64 写 0xD1，意思是"我要写输出端口 P2 的下一字节"。这是命令，不是数据，所以端口是 0x64 而不是 0x60。',
@@ -319,6 +352,7 @@
       focus: 'mem'
     },
     {
+      action: "等待控制器可以接收数据。",
       no: 98, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 140, expect: 'call empty_8042' },
       what: '第二次 `call empty_8042`：把上一条命令"咽下去"再发数据。8042 收到 0xD1 后要把 P2 的当前值读回来改，命令队列没清空就写 0x60 会被丢包 —— 所以这里是同一个轮询例程，靠 :199 的 `test al,#2` 死等输入缓冲不再满。',
@@ -328,6 +362,7 @@
       focus: 'mem'
     },
     {
+      action: "写入 0xDF，打开 A20 地址线。",
       no: 99, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 141, endLine: 142, expect: 'mov al,#0xDF' },
       what: '`mov al,#0xDF / out #0x60,al`：这次走**数据**端口 0x60，把 P2 的输出值写成 0xDF —— 也就是"保持其它位、把 bit1（P21）置 1"，A20 地址线由此放行。',
@@ -337,6 +372,7 @@
       focus: 'mem'
     },
     {
+      action: "等待控制器完成写入。",
       no: 100, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 143, expect: 'call empty_8042' },
       what: '第三次 `call empty_8042`：等 0xDF 这个数据字节被 8042 收走 —— A20 序列到此结束。紧接着的 :145-178 是重编程两片 8259A：`out 0x20/0xA0` 发 0x11 初始化、向量基址改成主片 0x20–0x27 / 从片 0x28–0x2F（源码注释写作 int 0x20-0x2F）、级联字 4/2、8086 模式 0x01、最后 0xFF 全屏蔽；这一步一个内存字节都不改，本动画按源码原文一句话带过。',
@@ -348,6 +384,7 @@
 
     /* ============================ 101–104：回头细看刚被 lgdt 载入 GDTR 的那张表 */
     {
+      action: "检查临时 GDT 的空描述符。",
       no: 101, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 203, endLine: 204, expect: 'gdt:' },
       what: '第 0 项：`.word 0,0,0,0` —— 8 个全 0 字节，即所谓 dummy / NULL 描述符。它存在的意义是让"选择子 0"永远无效：保护模式规定 RPL=0 的选择子 0 不许用于普通内存访问，把第一项填 0 正好让任何 `mov %ax,0` 式的误用立刻 #GP。表在内存里：gdt 标号 = setup 偏移 0x114 → 线性 0x90314，就住在 setup@0x90200 那 2048 字节内部（所以内存面板上没有新区域 —— 单列一个 GDT 区域会和 setup@0x90200 重叠）。',
@@ -356,6 +393,7 @@
       focus: 'mem'
     },
     {
+      action: "查看临时代码段描述符。",
       no: 102, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 206, endLine: 209, expect: '.word 0x07FF' },
       what: '第 1 项 = 代码段：四条 `.word` 依次是 limit_low=0x07FF、base_low=0x0000、(base_mid=0x00, access=0x9A)、(limit_high=0, flags=0xC, base_high=0x00)。按小端拼成 64 位就是 **0x00c09a00000007ff** —— 基址 0、上限 2047·4096+4095 = 8MB-1、G=1（4KB 粒度）、32 位段、access=0x9A（可执行、可读不可写、DPL=0、P=1）。它的选择子正是 :191 `jmpi 0,8` 里那个 8。',
@@ -364,6 +402,7 @@
       focus: 'mem'
     },
     {
+      action: "查看临时数据段描述符。",
       no: 103, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 211, endLine: 214, expect: '.word 0x07FF' },
       what: '第 2 项 = 数据段：同样 limit=0x07FF、基址 0，只有 access 换成 0x92 → **0x00c09200000007ff**。type=0010 = 可读写数据、向下不生长、DPL=0、P=1。它的选择子是 0x10（索引 2 × 8）。',
@@ -372,6 +411,7 @@
       focus: 'mem'
     },
     {
+      action: "核对描述符表边界和后续初始化。",
       no: 104, phase: 'setup', tag: 'verified',
       src: { file: 'boot/setup.s', line: 220, endLine: 222, expect: 'gdt_48:' },
       what: '第 3 项往后 —— 严格说"没有第 3 项"。setup 这张表只有 3 个描述符共 24 字节（dummy/代码/数据，:204-214），gdt_48 给的 limit 却是 0x800=2048 字节，等于告诉 CPU "可以索引到 256 项"。所谓"临时项"在第 4 项，那是 head.s:239 的 `.quad 0x0000000000000000 /* TEMPORARY - don\'t use */`，setup.s 里根本没出现。',
@@ -382,6 +422,7 @@
 
     /* ==================================================== 105：开 PE，跳进保护模式的 0x0 */
     {
+      action: "LMSW 置位 CR0.PE，进入保护模式。",
       no: 105, phase: 'setup', tag: 'verified', mode: 'prot',
       src: { file: 'boot/setup.s', line: 189, endLine: 191, expect: 'mov ax,#0x0001' },
       what: '`mov ax,#0x0001`（:189，AX=0x0001）→ `lmsw ax`（:190，"This is it!"）把 CR0 的 bit0=PE 置 1，CPU 立刻改按保护模式解释段寄存器 → `jmpi 0,8`（:191）= ljmp $0,$0x08，取指段换成 GDT 第 1 项（基址 0、8MB、可执行），落点线性 0x00000 = 刚搬好的 head.s 的 startup_32。实模式到此结束。',

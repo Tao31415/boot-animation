@@ -43,6 +43,7 @@
   S.push(
     // ---------- 146：锚点（全量） ----------
     {
+      action: "进入 init/main.c，开始内核初始化。",
       no: 146, phase: 'main', anchor: true, mode: 'prot+pg', memWindow: 'low', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 104, expect: 'void main(void)' },
       what: 'setup_paging 末尾那句 ret 弹出栈顶的 $main —— EIP=0x000066C8，第一次执行 C 代码，全程没有一条 call main。中断此刻仍是关着的。屏幕还是 bootsect 那一句：L0 = "Loading system ..."、L1 空行、光标停在 (2,0)（msg1 自带两个 CR LF，见帧 62），本阶段 42 帧一个字都不上屏 —— 内核自己的 printk 要等 con_init（帧 168–170）之后才有地方写，而真正落到屏上的第一批字幕（Partition table ok. / free blocks / free inodes / buffers / Free mem）全部出自阶段 8 的帧 229–238。',
@@ -64,6 +65,7 @@
 
     // ---------- 147–150：main() 入口，先把 BIOS 留下的两份参数搬进自己家 ----------
     {
+      action: "从引导参数读取根设备号。",
       no: 147, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 110, expect: 'ROOT_DEV = ORIG_ROOT_DEV;' },
       what: 'ROOT_DEV = ORIG_ROOT_DEV：从 0x901FC 读出那个 u16，写进 fs/super.c 的全局 ROOT_DEV。本仓库这颗镜像实际加载到的是 0x0301 —— 高字节 0x03 = 第一块 IDE 盘，低字节 1 = 该盘第 1 个分区，也就是 /dev/hda1（bootsect.s:42 的注释原文就是 "0x301 - first partition on first drive etc"）。源码 bootsect.s:43 的字面量是 0x306（第 6 个分区），但 Image 偏移 0x1FC 与 hdc 里 /Image 的同一偏移实测都是 `01 03`，说明这颗镜像是改过常量重编的；动画一律显示实际加载到的 0x0301（帧 63/70/72/81/186 同一口径）。',
@@ -71,6 +73,7 @@
       cite: 'init/main.c:60,110；boot/bootsect.s:41-43（ROOT_DEV 的注释与字面量）、:249-251（.org 508 / root_dev: .word ROOT_DEV）、:117-118,133（mov ax,root_dev / 原样写回）；实测 Image 与 hdc 内 /Image 的 0x1FC 都是 01 03 = 0x0301'
     },
     {
+      action: "保存 BIOS 提供的硬盘参数。",
       no: 148, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 111, expect: 'drive_info = DRIVE_INFO;' },
       what: 'drive_info = DRIVE_INFO：整块 32 字节赋值（struct drive_info{char dummy[32];}），源地址 0x90080。里面是两个盘各 16B 的 BIOS 磁盘参数表：[0x80]=hd0、[0x90]=hd1。',
@@ -78,6 +81,7 @@
       cite: 'init/main.c:59,102,111；boot/setup.s:73-95（Get hd0/hd1 data、no_disk1 清零）'
     },
     {
+      action: "检查引导参数区的用途。",
       no: 149, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 58, endLine: 60, expect: '#define EXT_MEM_K (*(unsigned short *)0x90002)' },
       what: '0x90000 那块"安全地方"的完整偏移表：[0]=光标列 ORIG_X、[1]=光标行 ORIG_Y、[2]=EXT_MEM_K、[4]=bx（bh=显示页号）、[6]=ax（al=视频模式、ah=窗口宽度）、[8]/[10]/[12]=EGA/VGA 配置、[0x80..0x8F]=hd0 参数、[0x90..0x9F]=hd1 参数、[0x1FC]=ROOT_DEV。',
@@ -85,6 +89,7 @@
       cite: 'boot/setup.s:36-62（mov [0],dx :41 / mov [2],ax :46 / mov [4],bx :52 / mov [6],ax :53 / mov [8],[10],[12] :60-62）；init/main.c:58-60；kernel/chr_drv/console.c:39'
     },
     {
+      action: "在缓冲区复用低端内存前保留必要参数。",
       no: 150, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 102, expect: 'struct drive_info { char dummy[32]; } drive_info;' },
       what: '为什么一进门就先拷这两份：0x90000–0x901FF 这块 512B（连同 0x90200 的 setup）活不到最后 —— buffer_init 会把 0x22F50 一直到 4MB 整段铺成缓冲区池，0x90000 正落在池子里（帧 182 就把它 drop 掉了）。',
@@ -94,6 +99,7 @@
 
     // ---------- 151–156：内存分界，一条条算出来 ----------
     {
+      action: "由扩展内存计算物理内存末端。",
       no: 151, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 112, expect: 'memory_end = (1<<20) + (EXT_MEM_K<<10);' },
       what: 'memory_end = (1<<20) + (EXT_MEM_K<<10) = 1048576 + 15360×1024 = 1048576 + 15728640 = 16777216 = 0x1000000。三个 static long（memory_end / buffer_memory_end / main_memory_start）此刻都是 0，就在这一帧开始被填。',
@@ -101,6 +107,7 @@
       cite: 'init/main.c:98-100,112；facts.js mem.EXT_MEM_K=15360 / mem.MEMORY_END=16777216'
     },
     {
+      action: "核对扩展内存读数的单位。",
       no: 152, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 58, expect: '#define EXT_MEM_K (*(unsigned short *)0x90002)' },
       what: '15360 这个数的来历：setup.s 执行 `mov ah,#0x88 / int 0x15 / mov [2],ax`，BIOS 把"扩展内存 KB 数"写在 ax 里，再原封不动存到 0x90002。本实验 QEMU -m 16 与 Bochs megs:16 给出同一个 15360。',
@@ -115,6 +122,7 @@
       cite: 'init/main.c:113；mm/memory.c:43-46（LOW_MEM/MAP_NR）'
     },
     {
+      action: "把可使用的内存限制在 16 MB 内。",
       no: 154, phase: 'main', tag: 'verified', focus: 'mem', memWindow: 'all',
       src: { file: 'init/main.c', line: 114, endLine: 115, expect: 'if (memory_end > 16*1024*1024)' },
       what: '16MB 硬上限：memory_end 超过 16MB 就一律压成 16MB。本机 0x1000000 正好等于上限，条件不成立，一次截断都没发生。内存视窗口从这一帧起切到 0–16MB（粘住，后面不再回 1MB）。',
@@ -122,6 +130,7 @@
       cite: 'init/main.c:114-115；boot/head.s:143-160（pg0..pg3 的 .org 与注释）、:180-186（"16Mb - 4096 + 7"）；facts.js mem.MEM_WINDOW_ALL=16777216'
     },
     {
+      action: "按内存容量选择缓冲区上界，本例为 4 MB。",
       no: 155, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 116, endLine: 121, expect: 'if (memory_end > 12*1024*1024)' },
       what: '三档缓冲区大小：>12MB → buffer_memory_end=4MB；否则 >6MB → 2MB；否则 1MB。本机 16MB>12MB，走第一档：buffer_memory_end=4*1024*1024=0x400000。',
@@ -129,6 +138,7 @@
       cite: 'init/main.c:99,116-121；facts.js mem.BUFFER_MEMORY_END=4194304；fs/buffer.c:33,353-360'
     },
     {
+      action: "确定主内存起点。",
       no: 156, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 122, endLine: 125, expect: 'main_memory_start = buffer_memory_end;' },
       what: 'main_memory_start = buffer_memory_end = 0x400000。于是三条分界线定案：内核 + 缓冲区池 [0, 4MB)，页框分配区 [4MB, 16MB) = 12MB = 3072 个页框。',
@@ -138,6 +148,7 @@
 
     // ---------- 157–163：mem_init(4MB, 16MB) ----------
     {
+      action: "调用 mem_init，建立空闲页框信息。",
       no: 157, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 126, endLine: 126, expect: 'mem_init(main_memory_start,memory_end);' },
       what: 'call mem_init(0x00400000, 0x01000000)：两个参数按 i386 约定摆在栈上（返回地址之上，函数体内是 8(%ebp)/12(%ebp)），EIP=0x0000A4CC。',
@@ -146,6 +157,7 @@
       regs: { EIP: 0x0000A4CC }
     },
     {
+      action: "记录可用内存上界 HIGH_MEMORY。",
       no: 158, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'mm/memory.c', line: 404, expect: 'HIGH_MEMORY = end_mem;' },
       what: 'HIGH_MEMORY = 0x1000000。它是 static long（:52），初值 0 —— 也就是 free_page()/get_free_page() 在看它的时候必须先被赋值，mem_init 是全内核唯一写它的地方。',
@@ -153,6 +165,7 @@
       cite: 'mm/memory.c:52,404,91-92'
     },
     {
+      action: "查看 mem_map 中每个页框的引用计数。",
       no: 159, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'mm/memory.c', line: 57, expect: 'static unsigned char mem_map [ PAGING_PAGES ] = {0,};' },
       what: 'mem_map[] 是什么：一项 1 字节的页框引用计数数组，项数 PAGING_PAGES = PAGING_MEMORY>>12 = 15MB>>12 = 3840，用 MAP_NR(addr)=((addr)-LOW_MEM)>>12 取下标，所以它覆盖的物理区间正好是 [1MB, 16MB)。它自己的落点也钉得住：System.map 里 mem_map = 0x1F660，下一个 .bss 符号 inode_table = 0x20560，差 0xF00 = 3840 —— 与项数逐字节吻合，这一格就是面板上 mem-map 的真实位置。',
@@ -170,6 +183,7 @@
       cite: 'mm/memory.c:47,405-406'
     },
     {
+      action: "把主内存起点换算成页框数组下标。",
       no: 161, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'mm/memory.c', line: 407, expect: 'i = MAP_NR(start_mem);' },
       what: 'i = MAP_NR(0x00400000) = (0x400000-0x100000)>>12 = 0x300000>>12 = 768。也就是"从 mem_map 的第 768 项开始才算空闲"。',
@@ -177,6 +191,7 @@
       cite: 'mm/memory.c:43-46,407；init/main.c:120-122,133'
     },
     {
+      action: "计算可分配的页框数量。",
       no: 162, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'mm/memory.c', line: 408, endLine: 409, expect: 'end_mem -= start_mem;' },
       what: 'end_mem -= start_mem → 0x1000000-0x400000 = 0xC00000（12582912B = 12MB）；end_mem >>= 12 → 3072。这个数就是"待清成 0 的项数"，也正好是页框个数。',
@@ -184,6 +199,7 @@
       cite: 'mm/memory.c:408-409；init/main.c:175'
     },
     {
+      action: "将 3072 个可用页框的引用计数置零。",
       no: 163, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'mm/memory.c', line: 410, endLine: 411, expect: 'while (end_mem-->0)' },
       what: '第二趟循环跑 3072 次：mem_map[768..3839] = 0，共 3072 个空闲页框 = 12MB。mem_init 到此结束（整个函数就 :400-412 十三行），返回 main()。面板上 free-pages 那一格从此刻起覆盖 0x400000–0x1000000 整段。',
@@ -197,6 +213,7 @@
 
     // ---------- 164–167：异常门 + 三类设备表 ----------
     {
+      action: "安装异常处理入口，包括缺页处理程序。",
       no: 164, phase: 'main', tag: 'inferred', focus: 'mem',
       src: { file: 'init/main.c', line: 127, expect: 'trap_init();' },
       what: 'trap_init()：把 head.s 留下的 256 个"指向 ignore_int 的门"中真正会被用到的那几个（0 号除零、2 NMI、3 断点、4 溢出、5 越界、13 一般保护、16 协处理器…）换成自己的处理入口，并把它们装成陷阱门。',
@@ -207,12 +224,13 @@
     {
       no: 165, phase: 'main', tag: 'inferred', focus: 'mem',
       src: { file: 'init/main.c', line: 128, expect: 'blk_dev_init();' },
-      what: 'blk_dev_init()：清块设备跳转表 —— blk_dev[] 每一项的 request_fn/proc 都置空、请求队列头 request[][] 也置空。此刻没有任何块设备登记过自己。',
-      why: '标 inferred 是因为 kernel/blk_drv/blk_drv.c 未登记进 sources.js。值得记的是顺序：hd_init()/floppy_init() 排在 buffer_init 之后（:134-135），而它们要往 blk_dev[] 里挂 request_fn —— 所以"清空"必须早于"挂载"，这个先后是结构性必需，不是随手写的。而真正会去 bread() 读 MBR 的是 sys_setup()（帧 184 讲它的真实位置；hd_init 自己一个扇区都不读，见帧 183），它更是直接依赖 buffer_init 已经建好池子，这才是 :128→:133→:134 这条链真正的耦合点。',
-      cite: 'init/main.c:128,133-135；System.map blk_dev_init=0x12079；kernel/blk_drv/blk_drv.c、blk.h（未登记进 sources.js）',
+      what: "blk_dev_init() 初始化请求数组，将每个请求的 dev 设为 -1，next 置空。",
+      why: "dev=-1 表示请求槽可用。后续 hd_init 和 floppy_init 分别登记各自的设备处理函数。",
+      cite: "init/main.c:128，kernel/blk_drv/ll_rw_blk.c:157–165（历史源码核查记录）",
       regs: { EIP: 0x00012079 }
     },
     {
+      action: "查看字符设备初始化入口。",
       no: 166, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'kernel/chr_drv/tty_io.c', line: 348, endLine: 350, expect: 'void chr_dev_init(void)' },
       what: 'chr_dev_init() —— 整个函数体是空的：:348 `void chr_dev_init(void)`、:349 `{`、:350 `}`。它什么也不做，只是给 :129 留了一个调用点。',
@@ -221,6 +239,7 @@
       regs: { EIP: 0x00015A38 }
     },
     {
+      action: "tty_init 初始化串口和控制台。",
       no: 167, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'kernel/chr_drv/tty_io.c', line: 105, endLine: 109, expect: 'void tty_init(void)' },
       what: 'tty_init() 两行：先 rs_init()（:107，配串口 16550、装中断门，本实验没有串口终端接进来，等于走完寄存器写入就回来），再 con_init()（:108，把控制台立起来）。顺序是"串口在前、键盘控制台在后"。',
@@ -231,6 +250,7 @@
 
     // ---------- 168–170：con_init() 把 VGA 配好 ----------
     {
+      action: "读取引导时保存的屏幕尺寸与光标位置。",
       no: 168, phase: 'main', tag: 'verified', focus: 'vga',
       src: { file: 'kernel/chr_drv/console.c', line: 623, endLine: 627, expect: 'video_num_columns = ORIG_VIDEO_COLS;' },
       what: 'con_init 头五行只设"尺寸"：video_num_columns=80、video_size_row=80×2=160、video_num_lines=25、video_page=ORIG_VIDEO_PAGE、video_erase_char=0x0720。',
@@ -239,6 +259,7 @@
       regs: { EIP: 0x000171F7 }
     },
     {
+      action: "确定显存基址和显示控制器端口。",
       no: 169, phase: 'main', tag: 'inferred', focus: 'vga',
       src: { file: 'kernel/chr_drv/console.c', line: 649, endLine: 664, expect: 'video_mem_start = 0xb8000;' },
       what: '分岔选"页基址 + 寄存器端口"：若 ORIG_VIDEO_MODE==7 走单色支（:631-643）→ video_mem_start=0xB0000、端口 0x3B4/0x3B5；否则走彩色支（:649-662）→ video_mem_start=0xB8000、端口 0x3D4/0x3D5，再由 ORIG_VIDEO_EGA_BX&0xff 是否等于 0x10 决定 video_mem_end 是 0xBC000（EGA/VGA 彩色，EGAc）还是 0xBA000（真 CGA）。',
@@ -246,6 +267,7 @@
       cite: 'kernel/chr_drv/console.c:629-664、666-673（铭牌写法的实测算式）、677-682；boot/setup.s:48-62（int 10h AH=0Fh / AH=12h BL=10h）'
     },
     {
+      action: "设置控制台显示区域与键盘中断入口。",
       no: 170, phase: 'main', tag: 'verified', focus: 'vga',
       src: { file: 'kernel/chr_drv/console.c', line: 677, endLine: 687, expect: 'origin\t= video_mem_start;' },
       what: '收尾七行：origin/scr_end/top/bottom 把滚动窗口设成整屏 25 行（scr_end=0xB8000+25×160=0xB8FA0）；gotoxy(ORIG_X,ORIG_Y) 按参数块的光标位置落光标；set_trap_gate(0x21,&keyboard_interrupt) 把 IRQ1 挂上 33 号门；outb_p(inb_p(0x21)&0xfd,0x21) 解除主片 IRQ1 屏蔽；最后对 0x61 端口做一次脉冲（:685-687）让键盘控制器重新允许发送。',
@@ -258,6 +280,7 @@
 
     // ---------- 171：time_init() ----------
     {
+      action: "从实时时钟计算系统启动时间。",
       no: 171, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 81, endLine: 95, expect: '\t\ttime.tm_sec = CMOS_READ(0);' },
       what: 'time_init()（:76-96，静态函数，就在 main.c 里）：do{…}while 读 CMOS 的 0=秒、2=分、4=时、7=日、8=月、9=年六个 BCD 寄存器，直到两次读到的秒一致；然后六个 BCD_TO_BIN 就地换算，tm_mon--（CMOS 从 1 数，struct tm 从 0 数），最后 startup_time = kernel_mktime(&time)。',
@@ -269,13 +292,16 @@
     // ---------- 172–176：sched_init() 前半（到"task[0]"为止） ----------
     {
       no: 172, phase: 'main', tag: 'verified', focus: 'mem',
+      procs: L011.INITIAL_TASK,
+      current: 0,
       src: { file: 'init/main.c', line: 132, expect: 'sched_init();' },
-      what: 'call sched_init()，EIP=0x0000761D。此刻距离"能跑用户态代码"还差 TSS 里的 esp/eip（那要等 :137 的 move_to_user_mode），所以这几帧只做"把调度器的空架子摆出来"这件事。',
+      what: "sched_init() 为静态的 task[0] 安装 TSS 和 LDT，初始化调度器。",
       why: '本阶段只走到 sched.c:401（清完 task[1..63] 与对应 GDT 槽）为止；:403 清 EFLAGS.NT、:404 ltr(0)、:405 lldt(0)、:406-408 装 8253 时钟计数器 0 的 LATCH=1193180/HZ、:409 的 0x20 时钟门、:410 放开 IRQ0、:411 的 0x80 系统调用门，全部留给阶段 7（步号 188 起）逐条展开。',
       cite: 'init/main.c:132；kernel/sched.c:385,403-411；System.map sched_init=0x761d',
       regs: { EIP: 0x0000761D }
     },
     {
+      action: "检查 sigaction 结构大小。",
       no: 173, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'kernel/sched.c', line: 390, endLine: 391, expect: 'if (sizeof(struct sigaction) != 16)' },
       what: 'sched_init 第一句是编译期尺寸的运行时保险：sizeof(struct sigaction)!=16 就 panic("Struct sigaction MUST be 16 bytes")。',
@@ -283,6 +309,7 @@
       cite: 'kernel/sched.c:390-391；include/linux/signal.h struct sigaction（未登记进 sources.js）'
     },
     {
+      action: "为 task[0] 设置 TSS 与 LDT 描述符。",
       no: 174, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'kernel/sched.c', line: 392, endLine: 393, expect: 'set_tss_desc(gdt+FIRST_TSS_ENTRY,&(init_task.task.tss));' },
       what: '两条门：set_tss_desc(gdt+FIRST_TSS_ENTRY,&init_task.task.tss) 与 set_ldt_desc(gdt+FIRST_LDT_ENTRY,&init_task.task.ldt)。FIRST_TSS_ENTRY=4、FIRST_LDT_ENTRY=5（include/linux/sched.h:155-156），所以它们落在 GDT 下标 4/5，对应选择子 0x20/0x28。',
@@ -290,6 +317,7 @@
       cite: 'kernel/sched.c:58,392-393；include/linux/sched.h:155-156,157-158（_TSS/_LDT 宏）；boot/head.s:236-240'
     },
     {
+      action: "清空其他任务槽及其描述符。",
       no: 175, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'kernel/sched.c', line: 394, endLine: 401, expect: 'p = gdt+2+FIRST_TSS_ENTRY;' },
       what: '一个循环同时清两张表：i 从 1 到 NR_TASKS-1（=63，include/linux/sched.h:4）做 task[i]=NULL，并把 p 指向的 GDT 槽逐项 a=b=0 —— p 的起点是 gdt+2+FIRST_TSS_ENTRY，也就是从任务 1 的 TSS 槽开始，每个任务两个描述符（TSS+LDT）共 16B，p 每轮走两格。',
@@ -297,6 +325,7 @@
       cite: 'kernel/sched.c:394-401；include/linux/sched.h:4,155-156；boot/head.s:236-240（.fill 252,8,0）'
     },
     {
+      action: "核对 task[0]、current 与初始任务的关系。",
       no: 176, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'kernel/sched.c', line: 65, expect: 'struct task_struct * task[NR_TASKS] = {&(init_task.task), };' },
       what: '"task[0] 的登记"根本不在 sched_init 里：这一行是 .data 段的静态初始化，链接完 task[0] 就指向 init_task 了（:62 的 current 也指着它）。System.map 给得清清楚楚：task 表在 0x1C160（.data，64 个指针 = 256B），user_stack 在 0x20E80（.bss，4KB），_end=0x22F50。',
@@ -309,6 +338,7 @@
 
     // ---------- 177–182：buffer_init(4MB) 逐轮 ----------
     {
+      action: "开始建立磁盘缓冲区。",
       no: 177, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 133, expect: 'buffer_init(buffer_memory_end);' },
       what: 'call buffer_init(0x00400000)，EIP=0x0000C89F。池子的另一端是编译期定的：fs/buffer.c:33 `struct buffer_head * start_buffer = (struct buffer_head *) &end;` —— &end 就是内核镜像尾部 _end=0x22F50。',
@@ -317,6 +347,7 @@
       regs: { EIP: 0x0000C89F }
     },
     {
+      action: "分别定位缓冲头数组与数据块分配起点。",
       no: 178, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'fs/buffer.c', line: 353, endLine: 360, expect: 'struct buffer_head * h = start_buffer;' },
       what: '两个指针就位：h = start_buffer = 0x22F50（从低往高长的 buffer_head 数组头），b = buffer_end = 0x400000（从高往低长的数据区尾）。:357-358 那个特例（buffer_end==1MB 时把 b 收到 640KB）在本机不成立，走 :360 原样使用 4MB。',
@@ -324,6 +355,7 @@
       cite: 'fs/buffer.c:351-360,375-376；init/main.c:116-117,133'
     },
     {
+      action: "从两端分配缓冲头和数据块，直到相遇。",
       no: 179, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'fs/buffer.c', line: 361, expect: 'while ( (b -= BLOCK_SIZE) >= ((void *) (h+1)) ) {' },
       what: '循环条件就是"每轮的分工"：先把 b 下移 BLOCK_SIZE=1024（这块空出来的 1KB 是给数据用的），再看它是否还 >= h+1（h+1 是下一个 buffer_head 的地址，指针算术已含 sizeof）；条件成立才继续。两头对撞即止。',
@@ -334,6 +366,7 @@
       ] }
     },
     {
+      action: "初始化一个 buffer_head 的字段。",
       no: 180, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'fs/buffer.c', line: 362, endLine: 372, expect: 'h->b_dev = 0;' },
       what: '一轮里填 11 个字段（:362-372）：b_dev/b_dirt/b_count/b_lock/b_uptodate 全置 0；b_wait/b_next/b_prev 置 NULL；b_data = b（指向本轮让出的那 1KB）；b_prev_free = h-1、b_next_free = h+1。',
@@ -341,6 +374,7 @@
       cite: 'fs/buffer.c:361-372,379；include/linux/fs.h struct buffer_head（未登记进 sources.js）'
     },
     {
+      action: "跳过显存和 ROM 所在的内存区间。",
       no: 181, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'fs/buffer.c', line: 375, endLine: 376, expect: 'if (b == (void *) 0x100000)' },
       what: '本阶段最要紧的一行：b 高到正好减到 0x100000（1MB）时，立刻把它改写成 0xA0000 —— 从这一刻起池子跳过 [0xA0000, 0x100000) 这 384KB，继续在低端 [0x22F50, 0xA0000) 里铺。',
@@ -351,6 +385,7 @@
       ] }
     },
     {
+      action: "统计缓冲块并连接空闲链表。",
       no: 182, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'fs/buffer.c', line: 373, endLine: 383, expect: 'h++;' },
       what: '每轮尾巴：h++、NR_BUFFERS++（:373-374）；循环退出后 h--（:378）退回最后一个可用 head，然后 free_list = start_buffer、free_list->b_prev_free = h、h->b_next_free = free_list（:379-381）把首尾接成环，最后 :382-383 把 hash_table[NR_HASH] 全部置 NULL。',
@@ -361,6 +396,7 @@
 
     // ---------- 183–185：hd 那一组 ----------
     {
+      action: "登记硬盘请求处理函数并设置中断。",
       no: 183, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 134, expect: 'hd_init();' },
       what: 'hd_init() 总共只有 4 行（kernel/blk_drv/hd.c:343-348）：blk_dev[MAJOR_NR].request_fn = DEVICE_REQUEST（MAJOR_NR=3 见 hd.c:25，展开成 do_hd_request）、set_intr_gate(0x2E,&hd_interrupt)、outb_p(inb_p(0x21)&0xfb,0x21) 放开主片级联位 2、outb(inb_p(0xA1)&0xbf,0xA1) 放开从片位 6 = IRQ14。',
@@ -369,6 +405,7 @@
       regs: { EIP: 0x00014CE1 }
     },
     {
+      action: "区分硬盘驱动初始化与稍后读取分区表。",
       no: 184, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 172, expect: 'setup((void *) &drive_info);' },
       what: '更正：读分区表的地方不是 hd_init，而是 sys_setup()（kernel/blk_drv/hd.c:71 起）。它先按 BIOS 参数（就是帧 148 拷进 drive_info 的那 32B：+0 柱面数、+2 磁头、+5 写补偿、+8 控制字节、+12 着陆区、+14 每道扇区，hd.c:83-89）填 hd_info[]，用 CMOS 0x12 的高低半字节定 NR_HD（:127-131），再 bread(0x300+drive*5, 0) 读该盘第 0 块 = MBR，校验 b_data[510]==0x55 && b_data[511]==0xAA，从 0x1BE 起把 4 个 partition 表项抄进 hd[]，brelse 后走 rd_load() + mount_root()（:156-157）。',
@@ -376,7 +413,8 @@
       cite: 'kernel/blk_drv/hd.c:71,83-89,127-131,136-152,156-157；init/main.c:25,172；System.map sys_call_table=0x1b020 sys_setup=0x13dfc'
     },
     {
-      no: 185, phase: 'main', tag: 'verified', focus: 'vga',
+      action: "检查分区信息实际输出的时机。",
+      no: 185, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 134, expect: 'hd_init();' },
       what: 'hd_init() 与那句字幕的关系收尾：屏幕上 "Partition table ok." 的字面来源是 hd.c:154-155 `if (NR_HD) printk("Partition table%s ok.\\n\\r",(NR_HD>1)?"s":"");` —— 只有一个盘时打 "Partition table ok."，两个盘才多个 s。但它**不在 hd_init 里**，而且 hd_init 一行都不打印，所以本帧不上屏：这行字由阶段 8 帧 229 放到 L2。',
       why: '读分区表、打印这行发生在 init() 用 setup() 系统调用陷进内核之后跑的 sys_setup()（kernel/blk_drv/hd.c:71-158），也就是阶段 8 的帧 229 —— 旧帧在这里放一条 put 是"上屏时机错位"，已删。删掉之后本阶段（146–187）除了锚点什么都不上屏，屏幕从帧 62 起一直是 L0="Loading system ..." / L1 空 / 光标 (2,0)，与帧 188、阶段 8 帧 228 两个锚点的 vga.lines 逐字一致。字符串本身与 hd.c 的行号是本树实测（facts.js 之外直接读源码），printk 走 kernel/printk.c 的 console_write → tty_write → con_write，而 con_write 要到帧 168–170 的 con_init 配好 video_mem_start 之后才有地方写。',
@@ -385,6 +423,7 @@
 
     // ---------- 186–187：软盘与开中断 ----------
     {
+      action: "初始化软盘驱动，准备接收中断。",
       no: 186, phase: 'main', tag: 'inferred', focus: 'mem',
       src: { file: 'init/main.c', line: 135, expect: 'floppy_init();' },
       what: 'floppy_init() 在本实验里几乎空转：它同样是"只挂表开门"那一类（blk_dev[MAJOR_NR=2].request_fn=do_fd_request、set_intr_gate(0x26,&floppy_interrupt)、放开 IRQ6），而 ROOT_DEV=0x0301 是硬盘分区（帧 147），本实验的软驱里根本没有盘，也没有任何代码路径会向 /dev/fd* 发请求。EIP=0x00013DC5 记 call 的目标。',
@@ -393,6 +432,7 @@
       regs: { EIP: 0x00013DC5 }
     },
     {
+      action: "执行 sti，打开可屏蔽中断。",
       no: 187, phase: 'main', tag: 'verified', focus: 'mem',
       src: { file: 'init/main.c', line: 136, endLine: 137, expect: 'sti();' },
       what: 'sti()：include/asm/system.h:16 就一句 `#define sti() __asm__ ("sti"::)`，把 EFLAGS 的 IF 位置 1 —— EFLAGS 从 0x00000002 变 0x00000202（bit1 恒 1 加 bit9 IF，其余位不作假）。从这一瞬间起 IRQ0 时钟、IRQ1 键盘、IRQ6 软盘、IRQ14 硬盘全部可以进来了。下一行 :137 是 move_to_user_mode()，归阶段 7。',

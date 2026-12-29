@@ -22,21 +22,29 @@
     if (!L011.STEPS.length) return;
     no = clamp(no);
     var prev = P.last;
+    var adjacent = prev && no === prev.no + 1;
+    document.getElementById('app').classList.toggle('animate', !!adjacent);
     var state = L011.buildState(L011.STEPS, no);
     P.no = no;
     L011.state = state;
 
+    // 先决定右栏要显示的面板，再让面板测量和绘制。隐藏面板的首次
+    // clientHeight 是 0，必须避免把它当作真实布局完成后的结果。
+    if (L011.ui.tabs && L011.ui.tabs.prepare) L011.ui.tabs.prepare(state, prev);
+    L011.ui.topbar.render(state, prev);
     L011.ui.code.render(state, prev);
-    if (L011.ui.topbar) L011.ui.topbar.render(state, prev);
-    ['mem', 'vmem', 'disk', 'vga'].forEach(function (k) {
-      if (L011.ui[k] && L011.ui[k].render) L011.ui[k].render(state, prev);
-    });
+    var view = L011.ui.tabs.current;
+    L011.ui[view].render(state, prev, adjacent && view === 'vga' ? TICK_MS / P.speed : 0);
+    if (view !== 'vga' && (state.changed.vga || !prev || prev.no + 1 !== no || state.changed.first)) {
+      L011.ui.vga.render(state, prev);
+    }
     L011.ui.tabs.render(state, prev);
     P.last = state;
     paintControls(state);
   }
 
   function stop() {
+    L011.ui.vga.finish();
     P.playing = false;
     if (P.timer) clearTimeout(P.timer);
     P.timer = null;
@@ -45,12 +53,13 @@
   function tick() {
     if (!P.playing) return;
     if (P.no >= L011.STEPS.length - 1) { stop(); paintControls(); return; }
+    L011.ui.vga.finish();
     P.goto(P.no + 1, true);
     P.timer = setTimeout(tick, TICK_MS / P.speed);
   }
 
   function play() {
-    if (P.playing) return;
+    if (P.playing || P.no >= L011.STEPS.length - 1) return;
     P.playing = true;
     P.timer = setTimeout(tick, TICK_MS / P.speed);
     paintControls();
@@ -66,12 +75,15 @@
     e.count.textContent = '步 ' + P.no + ' / ' + Math.max(0, L011.STEPS.length - 1);
     e.bar.style.width = (L011.STEPS.length > 1 ? (P.no / (L011.STEPS.length - 1)) * 100 : 0) + '%';
     if (state) {
-      var r = L011.phaseRange(state.phase);
+      document.getElementById('path').textContent = state.no < L011.anchorOf('bootsect').no
+        ? '当前为硬盘镜像导读 · 未核实完整执行路径' : '当前为软盘启动 · 独立入口';
       var ph = L011.phaseOf(state.phase);
       e.phase.textContent = '阶段 ' + ((L011.PHASES.indexOf(ph) + 1) || '-') + '/' + L011.PHASES.length + ' ' + (ph ? ph.label : '');
       e.jump.value = String(P.no);
     }
+    e.follow.setAttribute('aria-pressed', L011.ui.tabs.follow);
     e.follow.className = 'seg' + (L011.ui.tabs.follow ? ' on' : '');
+    e.follow.textContent = '自动跟随：' + (L011.ui.tabs.follow ? '开' : '关');
   }
 
   function el(tag, cls, html) {
@@ -85,13 +97,14 @@
     host.innerHTML = '';
     var bPrev = el('button', 'btn', '◀ 上一步');
     var bNext = el('button', 'btn pri', '下一步 ▶');
-    var bPlay = el('button', 'btn pri', '▶▶ 自动执行');
-    var bPause = el('button', 'btn warn', '⏸ 暂停执行');
-    var bSpeed = el('span', 'seg', '速度 1×');
+    var bPlay = el('button', 'btn pri', '▶ 自动演示');
+    var bPause = el('button', 'btn warn', '⏸ 暂停');
+    var bSpeed = el('button', 'seg', '速度 1×');
     var ePhase = el('span', 'seg', '阶段 -');
     var eCount = el('span', 'seg', '步 0 / 0');
-    var eFollow = el('span', 'seg', '自动跟随 ●');
+    var eFollow = el('button', 'seg', '自动跟随：开');
     var eJump = el('select', 'seg');
+    eJump.setAttribute('aria-label', '跳到步号');
     var bar = el('span', '', '');
     bar.id = 'prog'; bar.appendChild(el('i'));
 
@@ -101,6 +114,7 @@
     bPlay.addEventListener('click', play);
     bPause.addEventListener('click', function () { stop(); paintControls(); });
     bSpeed.addEventListener('click', function () {
+      L011.ui.vga.finish();
       var i = SPEEDS.indexOf(P.speed);
       P.speed = SPEEDS[(i + 1) % SPEEDS.length];
       bSpeed.textContent = '速度 ' + P.speed + '×';
@@ -127,14 +141,12 @@
     return m ? parseInt(m[1], 10) : 0;
   }
 
-  var suppressHash = false;
   P.goto = function (no, fromPlay) {
     no = clamp(no);
     if (!fromPlay) stop();
     if (location.hash !== '#step=' + no) {
-      suppressHash = true;
-      location.hash = 'step=' + no;
-      setTimeout(function () { suppressHash = false; }, 0);
+      if (fromPlay) location.replace('#step=' + no);
+      else location.hash = 'step=' + no;
     }
     render(no);
   };
@@ -147,7 +159,9 @@
     mountControls(document.getElementById('controls'));
 
     document.addEventListener('keydown', function (ev) {
-      if (ev.target && /INPUT|SELECT|TEXTAREA/.test(ev.target.tagName)) return;
+      if (ev.defaultPrevented || ev.isComposing || ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (ev.target && (ev.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName))) return;
+      if (ev.key === ' ' && ev.target.closest && ev.target.closest('button,summary,a')) return;
       var k = ev.key;
       if (k === 'ArrowRight') { stop(); P.goto(P.no + 1); }
       else if (k === 'ArrowLeft') { stop(); P.goto(P.no - 1); }
@@ -155,7 +169,7 @@
       else if (k === 'Home') { stop(); P.goto(0); }
       else if (k === 'End') { stop(); P.goto(L011.STEPS.length - 1); }
       else if (/^[0-9]$/.test(k)) {
-        var p = L011.PHASES[parseInt(k, 10) % 10];
+        var p = L011.PHASES[(parseInt(k, 10) + 9) % 10];
         var a = p && L011.anchorOf(p.key);
         if (a) { stop(); P.goto(a.no); }
       }
@@ -164,7 +178,6 @@
     });
 
     window.addEventListener('hashchange', function () {
-      if (suppressHash) return;
       var n = hashNo();
       if (n !== P.no) { stop(); render(n); }        // 外部改 hash：钳位并由 render 修正
       if (clamp(n) !== n) P.goto(clamp(n));         // #step=9999 → 改写 hash 到末帧

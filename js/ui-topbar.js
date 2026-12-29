@@ -30,7 +30,7 @@
     return !!(a && c.indexOf(a) >= 0);
   }
 
-  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
   function chip(name, val, w, isChg, cls, title) {
     return '<span class="chip' + (isChg ? ' chg' : '') + (cls ? ' ' + cls : '') + '"'
@@ -48,15 +48,22 @@
       for (var i = 0; i < list.length; i++) {
         var n = list[i], v = valueOf(state, n);
         html += chip(n, hex(v, w), w, touched(state, n), '',
-          v === undefined ? '本阶段还没给 ' + n + ' 赋过值' : n + ' = ' + v + ' (' + v + ')');
+          v == null ? n + ' 未知或未展示' : n + ' = ' + hex(v, w) + ' (' + v + ')');
       }
+      if (state.regs.CR2 != null) html += chip('CR2', hex(state.regs.CR2, 8), w, touched(state, 'CR2'));
       html += chip('模式', modeLabel(state.mode), w, state.changed.mode === true, 'acc');
 
       var cur = null;
-      for (var j = 0; j < state.procs.length; j++) if (state.procs[j].pid === state.current) cur = state.procs[j];
-      html += chip('当前任务', cur ? 'task[' + cur.pid + '] ' + cur.name : '—（还没有 task_struct）', w, false);
+      for (var j = 0; j < state.procs.length; j++) {
+        if (L011.slotOf(state.procs[j]) === state.current) { cur = state.procs[j]; break; }
+      }
+      html += chip('当前任务', cur ? 'task[' + L011.slotOf(cur) + '] ' + esc(cur.name) + ' · pid ' + cur.pid
+        : '—（还没有 task_struct）', w, false);
 
-      html += chip('依据', state.tag === 'inferred' ? '⚠ 推演值' : '实测', w, false,
+      if (state.review) html += chip('回看', '保留主线现场', w, false, 'inf');
+      if (state.savedUser) html += chip('保存的用户现场', 'CS ' + hex(state.savedUser.CS, 2) +
+        ' · SS ' + hex(state.savedUser.SS, 2), w, false);
+      html += chip('依据', ({ record: '运行记录', bytes: '镜像字节', source: '源码推导', example: '示意' })[state.evidence], w, false,
         state.tag === 'inferred' ? 'inf' : '', state.cite || '');
 
       this.el.innerHTML = html;                   // 全部字面量 + esc() 后的自有数据，无外部输入

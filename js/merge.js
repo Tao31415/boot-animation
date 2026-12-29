@@ -14,8 +14,22 @@
   var ROWS = 25;
   var COLS = 80;
 
+  // task[] 槽位和进程 pid 是两条独立的身份线索。早期帧没有 slot
+  // 时退回 pid，保证旧帧和新帧能在同一合并器里重放。
+  L011.slotOf = function (p) { return p.slot ?? p.pid; };
+
+  function pageChanges(before, after, slot, changed) {
+    var keys = new Set(before.concat(after).map(function (p) { return p.l; }));
+    keys.forEach(function (l) {
+      var a = before.find(function (p) { return p.l === l; });
+      var b = after.find(function (p) { return p.l === l; });
+      var key = slot + '/' + l;
+      if ((!a || !b || a.pa !== b.pa || a.pte !== b.pte) && !changed.includes(key)) changed.push(key);
+    });
+  }
+
   function emptyChanged() {
-    return { regs: [], phys: [], physDropped: [], procs: [], pages: [], disk: false, vga: false, first: false };
+    return { mode: false, regs: [], phys: [], physDropped: [], procs: [], slots: [], pages: [], disk: false, vga: false, first: false };
   }
 
   function emptyState() {
@@ -49,6 +63,20 @@
   }
 
   // 锚点帧必须是全量的：这里把它读成一个完整 State，之后的帧才允许只写增量。
+  function describe(s, frame) {
+    s.tag = frame.tag || 'verified';
+    s.cite = frame.cite || '';
+    s.why = frame.why || '';
+    s.action = frame.action || frame.what;
+    s.transfer = frame.transfer || null;
+    s.preferredView = frame.focus || s.preferredView || 'mem';
+    s.review = !!frame.review;
+    if (frame.savedUser) s.savedUser = shallow(frame.savedUser);
+    else if ((frame.current !== undefined && frame.current !== s.current) || (frame.regs && frame.regs.CS === 15)) s.savedUser = null;
+    s.evidence = frame.evidence || (s.tag === 'inferred' ? 'example'
+      : frame.src && /^hdc:/.test(frame.src.file) ? 'bytes' : 'source');
+  }
+
   function snapshot(frame) {
     var s = emptyState();
     s.no = frame.no;
@@ -56,12 +84,10 @@
     s.mode = frame.mode || 'real';
     s.memWindow = frame.memWindow || 'low';
     s.focus = frame.focus || null;
-    s.tag = frame.tag || 'verified';
+    describe(s, frame);
     s.current = frame.current === undefined ? null : frame.current;
     if (frame.src) s.src = { file: frame.src.file, line: frame.src.line, endLine: frame.src.endLine };
     if (frame.what) s.what = frame.what;
-    if (frame.why) s.why = frame.why;
-    if (frame.cite) s.cite = frame.cite;
 
     var k;
     for (k in (frame.regs || {})) s.regs[k] = frame.regs[k];
@@ -161,16 +187,15 @@
     s.no = f.no;
     s.phase = f.phase;
 
+    ch.mode = !!f.mode && f.mode !== s.mode;
     if (f.mode) s.mode = f.mode;
     if (f.memWindow) s.memWindow = f.memWindow;   // 视窗口是粘的：切到 16MB 后不回退
     // focus 是"本帧想去哪个面板"，一次性：不写就归 null，由 ui-tabs 按 changed 兜底。
     // 锚点的 focus 只作用于锚点自己那一帧（snapshot 里带过来）。
     s.focus = f.focus || null;
-    if (f.tag) s.tag = f.tag;
+    describe(s, f);
     if (f.src) s.src = { file: f.src.file, line: f.src.line, endLine: f.src.endLine };
     if (f.what !== undefined) s.what = f.what;
-    if (f.why !== undefined) s.why = f.why;
-    if (f.cite !== undefined) s.cite = f.cite;
     if (f.current !== undefined) s.current = f.current;
 
     if (f.regs) {
@@ -192,18 +217,41 @@
     }
 
     if (f.procs) {
-      if (f.procs.drop) drop(s.procs, 'pid', f.procs.drop);
+      if (f.procs.drop) {
+        for (i = 0; i < s.procs.length; i++) {
+          if (f.procs.drop.indexOf(s.procs[i].pid) >= 0) {
+            var droppedSlot = L011.slotOf(s.procs[i]);
+            pageChanges(s.procs[i].pages || [], [], droppedSlot, ch.pages);
+            if (ch.slots.indexOf(droppedSlot) < 0) ch.slots.push(droppedSlot);
+          }
+        }
+        drop(s.procs, 'pid', f.procs.drop);
+      }
       var pu = f.procs.upsert || [];
       for (i = 0; i < pu.length; i++) {
         var pc = cloneProc(pu[i]);
+        var pid = pc.pid;
+        var previous = s.procs.find(function (p) { return p.pid === pid; });
+        var slot = pc.slot ?? (previous ? L011.slotOf(previous) : pid);
+        // A new occupant never inherits the previous process's mappings.
+        var occupant = s.procs.find(function (p) { return L011.slotOf(p) === slot; });
+        if (occupant && occupant.pid !== pid) drop(s.procs, 'pid', [occupant.pid]);
+        if (pc.pages || (occupant && occupant.pid !== pid)) {
+          pageChanges(occupant && occupant.pages || [], pc.pages || [], slot, ch.pages);
+        }
         upsert(s.procs, 'pid', pc);
-        ch.procs.push(pc.pid);
+        ch.procs.push(pid);
+        if (ch.slots.indexOf(slot) < 0) ch.slots.push(slot);
       }
-      if (f.procs.pages) for (i = 0; i < f.procs.pages.length; i++) ch.pages.push(f.procs.pages[i]);
     }
 
     if (f.disk === 'clear') { s.disk = null; ch.disk = true; }
-    else if (f.disk) { s.disk = shallow(Object.assign(s.disk || {}, f.disk)); ch.disk = true; }
+    else if (f.disk) {
+      // An operation starts a fresh record. A patch with no op only
+      // changes fields of the same operation.
+      s.disk = Object.assign({}, f.disk.op ? null : s.disk, f.disk);
+      ch.disk = true;
+    }
 
     if (f.vga) ch.vga = applyVga(s, f.vga);
 
@@ -230,6 +278,21 @@
     for (var i = start + 1; i <= at; i++) apply(s, frames[i]);
     return s;
   }
+
+  L011.memoryWindow = function (regions, top) {
+    var clipped = [], end = 0, bytes = 0;
+    regions.forEach(function (region) {
+      var start = Math.max(0, region.start);
+      var size = Math.min(top, region.start + region.size) - start;
+      if (size > 0) clipped.push(Object.assign({}, region, { start: start, size: size }));
+    });
+    clipped.sort(function (a, b) { return a.start - b.start; });
+    clipped.forEach(function (r) {
+      bytes += Math.max(0, r.start + r.size - Math.max(end, r.start));
+      end = Math.max(end, r.start + r.size);
+    });
+    return { regions: clipped, bytes: bytes };
+  };
 
   L011.emptyState = emptyState;
   L011.snapshot = snapshot;

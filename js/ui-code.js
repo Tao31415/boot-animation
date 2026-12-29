@@ -75,12 +75,65 @@
     return { rows: rows, total: lines.length, file: src.file };
   }
 
-  function noteOf(state) {
-    var h = [];
-    h.push('<b>这一步做什么：</b>' + esc(state.what || '（帧未填 what）'));
-    if (state.why) h.push('<b>为什么：</b>' + esc(state.why));
-    if (state.cite) h.push('<span class=cite>出处 ' + esc(state.cite) + (state.tag === 'inferred' ? ' · <span class=tag-inferred>⚠ 推演值，非实测</span>' : '') + '</span>');
-    return h.join('<br>');
+  function appendText(host, value) {
+    var tokens = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+    String(value).split(tokens).forEach(function (part, i) {
+      if (i % 2 === 0) { host.append(document.createTextNode(part)); return; }
+      var bold = part.startsWith('**');
+      var node = document.createElement(bold ? 'strong' : 'code');
+      node.textContent = part.slice(bold ? 2 : 1, bold ? -2 : -1);
+      host.append(node);
+    });
+  }
+
+  function noteOf(host, state) {
+    var heading = document.createElement('div');
+    heading.className = 'action';
+    var label = document.createElement('b');
+    label.textContent = state.review ? '回看' : '第 ' + state.no + ' 步';
+    heading.append(label);
+    appendText(heading, state.action);
+    var more = document.createElement('details');
+    var toggle = document.createElement('summary');
+    toggle.textContent = '详细讲解与出处';
+    more.append(toggle);
+    [state.action === state.what ? '' : state.what, state.why, state.cite].forEach(function (text, i) {
+      if (!text) return;
+      var p = document.createElement('p');
+      if (i === 2) {
+        p.className = 'cite';
+        p.append('出处　');
+      }
+      appendText(p, text);
+      more.append(p);
+    });
+    host.replaceChildren(heading, more);
+    host.scrollTop = 0;
+  }
+
+  function resizeNote(note) {
+    var bar = document.getElementById('resize-note');
+    function setHeight(value) {
+      var max = note.parentNode.clientHeight - 145;
+      var h = Math.round(Math.max(105, Math.min(max, value)));
+      note.style.flexBasis = h + 'px';
+      bar.setAttribute('aria-valuenow', h);
+      bar.setAttribute('aria-valuemin', 105);
+      bar.setAttribute('aria-valuemax', max);
+    }
+    bar.addEventListener('pointerdown', function (e) { bar.setPointerCapture(e.pointerId); });
+    bar.addEventListener('pointermove', function (e) {
+      if (bar.hasPointerCapture(e.pointerId)) setHeight(note.getBoundingClientRect().bottom - e.clientY);
+    });
+    bar.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      setHeight(note.offsetHeight + (e.key === 'ArrowUp' ? 20 : -20));
+    });
+    bar.addEventListener('dblclick', function () { note.style.flexBasis = ''; });
+    window.addEventListener('resize', function () {
+      if (note.style.flexBasis) setHeight(note.offsetHeight);
+    });
   }
 
   L011.ui = L011.ui || {};
@@ -88,6 +141,8 @@
     el: null, noteEl: null,
     mount: function (els) {
       this.el = els.code; this.noteEl = els.note;
+      this.title = document.getElementById('source-title');
+      resizeNote(this.noteEl);
     },
     // 帧数量级只有几十到几百，整段重画比维护增量 DOM 更便宜也更不容易错。
     render: function (state, prev) {
@@ -104,9 +159,16 @@
         }
       }
       this.el.innerHTML = s;                       // 内容已在上面逐段 esc()，不含任何外部输入
-      this.noteEl.innerHTML = noteOf(state);
+      var src = state.src;
+      this.title.textContent = (state.review ? '回看 · ' : '') + src.file + '   L' + src.line +
+        (src.endLine && src.endLine !== src.line ? '–' + src.endLine : '');
+      if (!prev || prev.no !== state.no) noteOf(this.noteEl, state);
       var cur = this.el.querySelector('.row.cur');
-      if (cur && (!prev || prev.no !== state.no)) cur.scrollIntoView({ block: 'center' });
+      if (cur && (!prev || prev.no !== state.no)) {
+        this.el.scrollLeft = 0;
+        this.el.scrollTop += cur.getBoundingClientRect().top - this.el.getBoundingClientRect().top -
+          Math.max(0, (this.el.clientHeight - cur.offsetHeight) / 2);
+      }
     }
   };
 })();

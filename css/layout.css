@@ -1,84 +1,60 @@
-/* 返回笔记主页的轻量导航条（零 JS、零外部资源） */
+/* Desktop grid. The page itself can scroll on smaller windows. */
+body { min-width: 1090px; min-height: 660px; }
 .pj-nav {
-  height: 28px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 10px;
-  background: #0a0e14;
-  border-bottom: 1px solid var(--line);
-  font-size: 11px;
+  display: flex; align-items: center; gap: 18px; height: 32px; padding: 0 14px;
+  background: #0a0e14; border-bottom: 1px solid var(--line); font-size: 12px;
 }
-
-.pj-nav a {
-  color: var(--accent);
-  text-decoration: none;
-  white-space: nowrap;
-}
-
-.pj-nav a:hover,
-.pj-nav a:focus-visible { text-decoration: underline; }
-
-.pj-nav span { color: var(--fg-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-#app { display: flex; flex-direction: column; height: calc(100vh - 28px); }
-
-#topbar {
-  flex: 0 0 auto;
-  min-height: 88px;
-  background: var(--bg-1);
-  border-bottom: 1px solid var(--line);
-  padding: 6px 8px;
-}
-
+.pj-nav a { color: var(--accent); text-decoration: none; white-space: nowrap; }
+.pj-nav a:hover, .pj-nav a:focus-visible { text-decoration: underline; }
+.pj-nav #path { margin-left: auto; color: var(--fg-1); }
+#app { display: flex; flex-direction: column; height: calc(100% - 32px); }
+#topbar { flex: none; background: var(--bg-1); padding: 7px 12px 6px; }
+#controls { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
+#controls #prog { flex: 1; margin: 0 10px; }
+#regs { font-size: 12px; line-height: 16px; }
 #main { flex: 1; display: flex; min-height: 0; }
-
-#left {
-  flex: 1.15;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border-right: 1px solid var(--line);
-}
-
-#right { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+#left, #right { display: flex; flex-direction: column; min-width: 0; }
+#left { flex: 1.08; border-right: 1px solid var(--line); }
+#right { flex: 1; }
 
 .tabbar {
-  flex: 0 0 auto;
-  display: flex;
-  background: var(--bg-1);
-  border-bottom: 1px solid var(--line);
-  font-size: 11px;
+  flex: none; display: flex; background: #111820;
+  border-bottom: 1px solid var(--line); font-size: 13px; height: 36px;
 }
-
+#code-tabs { background: #1b232d; border-top: 1px solid var(--line); height: 38px; }
+#source-title { align-items: center; padding: 0 14px; color: #9bc7fd; white-space: pre; }
 .tab {
-  padding: 4px 10px;
-  border-right: 1px solid #26303b;
-  color: var(--fg-1);
-  cursor: pointer;
-  white-space: nowrap;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  flex: auto; color: var(--fg-1); white-space: nowrap; padding: 0 6px;
 }
-
-.tab.on {
-  background: var(--bg-0);
-  color: var(--fg-0);
-  border-bottom: 2px solid var(--accent);
-}
-
+#code-tabs .tab::before { content: attr(data-number); color: #8da4be; font-size: 12px; }
+.tab.on { background: #162b40; color: #c8e3ff; box-shadow: inset 0 -2px var(--accent); }
+#code-tabs .tab.on::before { color: var(--accent); }
+button:not(:disabled):hover { color: white; background-color: #253344; }
 .view { flex: 1; min-height: 0; overflow: hidden; }
-
 .detail {
-  flex: 0 0 64px;
-  border-top: 1px solid var(--line);
-  background: #10161d;
-  padding: 5px 8px;
-  color: var(--fg-1);
-  font-size: 11px;
-  overflow: auto;
-  line-height: 1.5;
+  flex: 0 0 auto; overflow: auto; overflow-wrap: anywhere; line-height: 1.6;
+  padding: 10px 14px; background: #10161d; color: var(--fg-1);
+  border-top: 1px solid var(--line); font-size: 13px;
 }
-
-@media (max-width: 1279px) {
-  #main { flex-direction: column; }
-  #left { border-right: none; border-bottom: 1px solid var(--line); }
+#legend { flex-basis: clamp(84px, 12vh, 140px); }
+#legend strong { color: var(--fg-0); }
+#legend code { color: var(--accent); }
+#resize-note {
+  flex: 0 0 8px; cursor: ns-resize; touch-action: none; background: var(--bg-2);
+  display: grid; place-items: center;
 }
+#resize-note:after { content: ''; height: 2px; width: 44px; background: var(--fg-1); }
+#resize-note:hover:after { background: var(--accent); }
+#note {
+  flex-basis: clamp(160px, 22vh, 220px); max-height: calc(100% - 145px);
+  border: none; color: #ced7e1; font: 14px/1.65 system-ui, sans-serif;
+}
+.action { color: var(--fg-0); font-size: 15px; }
+.action b { display: inline-block; font: 13px var(--mono); margin-right: 12px; }
+#note p { margin: 8px 0; white-space: pre-wrap; }
+#note strong { color: #ffe29f; }
+#note code { color: #a5d6ff; font: .93em var(--mono); }
+#note details { margin-top: 9px; }
+#note summary { color: var(--accent); font-size: 13px; cursor: pointer; }
+#note .cite { font: 12px/1.65 var(--mono); color: var(--fg-1); }
