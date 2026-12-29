@@ -141,7 +141,13 @@
       var mod = L011.ui[this.current];
       document.querySelector('[data-view=mem]').textContent = '物理内存 0–' +
         (L011.ui.mem.windowOf(state, true) === 'all' ? 16 : 1) + 'MB';
-      this.els.legend.innerHTML = (mod && mod.legend) ? mod.legend(state) : '';
+      var content = (mod && mod.legend) ? mod.legend(state) : '';
+      if (this.legendText !== content || this.legendStep !== state.no) {
+        this.els.legend.innerHTML = content;
+        this.els.legend.scrollTop = 0;
+        this.legendText = content;
+        this.legendStep = state.no;
+      }
     },
 
     render: function (state) {

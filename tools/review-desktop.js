@@ -76,5 +76,38 @@ async page => {
   await tab('mem').focus();
   await page.keyboard.press('Space');
   check(!await page.evaluate(() => L011.player.playing), 'native button key');
-  return {loads:320, replay:320, errors:bad, controls:'ok'};
+  // Each invalid fragment should be canonicalized in-place, including
+  // on file://. Back and Forward must still visit the intended steps.
+  await page.goto(base + '?history#step=42');
+  const initial = await page.evaluate(() => history.length);
+  await page.evaluate(() => { location.hash = 'step=4294967296'; });
+  await page.waitForFunction(() => location.hash === '#step=319' && L011.state.no === 319);
+  await page.goBack();
+  await page.waitForFunction(() => L011.state.no === 42);
+  await page.goForward();
+  await page.waitForFunction(() => L011.state.no === 319);
+  check(await page.evaluate(() => history.length) <= initial + 1, 'extra history entries');
+  for (const hash of ['#step=-1','#step=99foo']) {
+    await page.evaluate(h => { location.hash = h; }, hash);
+    await page.waitForFunction(() => location.hash === '#step=0' && L011.state.no === 0);
+    await go(42);
+  }
+  await go(186);
+  await tab('mem').click();
+  await page.locator('#legend').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await go(187);
+  check(await page.locator('#legend').evaluate(el => el.scrollTop === 0), 'stale legend scroll');
+  await tab('vmem').click();
+  await go(221);
+  const vm = page.locator('.vm-stack');
+  check((await vm.innerText()).includes('位于 bss 内') && !await vm.locator('.free').count(), 'stack overlaps free space');
+  await page.locator('[data-slot="1"]').click();
+  check((await page.locator('.pages').innerText()).includes('P RO US'), 'child should be read-only');
+  await page.locator('[data-slot="0"]').click();
+  check((await page.locator('.pages').innerText()).includes('P RW US'), 'parent should be writable');
+  await go(253);
+  check((await vm.innerText()).includes('已拆除'), 'old exec mappings');
+  await go(254);
+  check(!!await vm.locator('.s-text').count(), 'shell text segment');
+  return {loads:320, replay:320, errors:bad, controls:'ok', navigation:'ok'};
 }

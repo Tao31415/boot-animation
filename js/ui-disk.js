@@ -28,7 +28,7 @@
     segOf: function (d) {
       if (d.dev === 0 || d.dev === 0x81) return null;
       var layout = L011.FACTS.disk.layout, i, seg;
-      if (d.block !== undefined) {
+      if (d.block != null) {
         for (i = 0; i < layout.length; i++) {
           seg = layout[i];
           if (seg.blockFrom !== null && d.block >= seg.blockFrom && d.block <= seg.blockTo) return seg;
@@ -55,7 +55,7 @@
         var blocks = seg.blockFrom === null ? 0
           : Math.max(1, (seg.blockTo - seg.blockFrom) + 1);
         h += '<span class="seg-dk' + (cur && cur === seg ? ' cur' : '') + '" style="flex-grow:' + blocks +
-          '" title="' + esc(seg.name + '  block ' + seg.blockFrom + '–' + seg.blockTo +
+          '" title="' + esc(seg.name + (seg.blockFrom === null ? '' : '  block ' + seg.blockFrom + '–' + seg.blockTo) +
             '  @hdc 0x' + seg.off.toString(16) + '  ' + seg.bytes + 'B') + '">' +
             '<b>' + esc(seg.name) + '</b><em>' + esc(seg.note) + '</em></span>';
       }

@@ -15,7 +15,7 @@
 
   function clamp(n) {
     var max = Math.max(0, L011.STEPS.length - 1);
-    return Math.min(max, Math.max(0, n | 0));
+    return Math.min(max, Math.max(0, Math.trunc(Number(n)) || 0));
   }
 
   function render(no) {
@@ -55,7 +55,12 @@
     if (P.no >= L011.STEPS.length - 1) { stop(); paintControls(); return; }
     L011.ui.vga.finish();
     P.goto(P.no + 1, true);
-    P.timer = setTimeout(tick, TICK_MS / P.speed);
+    if (P.no === L011.STEPS.length - 1) {
+      stop();
+      paintControls();
+    } else if (P.playing) {
+      P.timer = setTimeout(tick, TICK_MS / P.speed);
+    }
   }
 
   function play() {
@@ -109,8 +114,8 @@
     bar.id = 'prog'; bar.appendChild(el('i'));
 
     [bPrev, bNext, bPlay, bPause].forEach(function (x) { x.type = 'button'; });
-    bPrev.addEventListener('click', function () { stop(); P.goto(P.no - 1); });
-    bNext.addEventListener('click', function () { stop(); P.goto(P.no + 1); });
+    bPrev.addEventListener('click', function () { P.goto(P.no - 1); });
+    bNext.addEventListener('click', function () { P.goto(P.no + 1); });
     bPlay.addEventListener('click', play);
     bPause.addEventListener('click', function () { stop(); paintControls(); });
     bSpeed.addEventListener('click', function () {
@@ -129,24 +134,33 @@
       o.value = String(i); o.textContent = '#' + i;
       eJump.appendChild(o);
     }
-    eJump.addEventListener('change', function () { stop(); P.goto(parseInt(eJump.value, 10)); });
+    eJump.addEventListener('change', function () { P.goto(parseInt(eJump.value, 10)); });
 
     [bPrev, bNext, bPlay, bPause, bSpeed, ePhase, eCount, eJump, bar, eFollow].forEach(function (x) { host.appendChild(x); });
     P.els = { prev: bPrev, next: bNext, play: bPlay, pause: bPause, speed: bSpeed,
               phase: ePhase, count: eCount, bar: bar.firstChild, jump: eJump, follow: eFollow };
   }
 
-  function hashNo() {
-    var m = /[#&]step=(-?\d+)/.exec(location.hash || '');
-    return m ? parseInt(m[1], 10) : 0;
+  // Initial and external links replace only their own entry. Pushing a
+  // correction would trap Back on a malformed or out-of-range fragment.
+  function readLocation() {
+    var match = /(?:^#|&)step=(-?\d+)(?:&|$)/.exec(location.hash);
+    var no = clamp(match ? match[1] : 0);
+    var hash = '#step=' + no;
+    if (location.hash !== hash) history.replaceState(history.state, '', hash);
+    if (!P.last || no !== P.no) {
+      stop();
+      render(no);
+    }
   }
 
   P.goto = function (no, fromPlay) {
     no = clamp(no);
     if (!fromPlay) stop();
-    if (location.hash !== '#step=' + no) {
-      if (fromPlay) location.replace('#step=' + no);
-      else location.hash = 'step=' + no;
+    var hash = '#step=' + no;
+    if (location.hash !== hash) {
+      if (fromPlay) history.replaceState(history.state, '', hash);
+      else location.hash = hash;
     }
     render(no);
   };
@@ -163,27 +177,22 @@
       if (ev.target && (ev.target.isContentEditable || /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName))) return;
       if (ev.key === ' ' && ev.target.closest && ev.target.closest('button,summary,a')) return;
       var k = ev.key;
-      if (k === 'ArrowRight') { stop(); P.goto(P.no + 1); }
-      else if (k === 'ArrowLeft') { stop(); P.goto(P.no - 1); }
+      if (k === 'ArrowRight') { P.goto(P.no + 1); }
+      else if (k === 'ArrowLeft') { P.goto(P.no - 1); }
       else if (k === ' ') { ev.preventDefault(); P.playing ? (stop(), paintControls()) : play(); }
-      else if (k === 'Home') { stop(); P.goto(0); }
-      else if (k === 'End') { stop(); P.goto(L011.STEPS.length - 1); }
+      else if (k === 'Home') { P.goto(0); }
+      else if (k === 'End') { P.goto(L011.STEPS.length - 1); }
       else if (/^[0-9]$/.test(k)) {
         var p = L011.PHASES[(parseInt(k, 10) + 9) % 10];
         var a = p && L011.anchorOf(p.key);
-        if (a) { stop(); P.goto(a.no); }
+        if (a) { P.goto(a.no); }
       }
       else return;
       ev.preventDefault();
     });
 
-    window.addEventListener('hashchange', function () {
-      var n = hashNo();
-      if (n !== P.no) { stop(); render(n); }        // 外部改 hash：钳位并由 render 修正
-      if (clamp(n) !== n) P.goto(clamp(n));         // #step=9999 → 改写 hash 到末帧
-    });
-
-    P.goto(hashNo());
+    window.addEventListener('hashchange', readLocation);
+    readLocation();
     console.log('L011 ready: ' + L011.STEPS.length + ' 帧, 阶段 ' + L011.PHASES.length + ' 个');
   };
 

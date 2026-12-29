@@ -110,6 +110,7 @@
       this.grid.innerHTML = html;
       this.note.textContent = '视窗口 0–' + (top / 1048576) + 'MB · 标出 ' + regs.length + ' 个区域';
       [].forEach.call(this.winSeg.querySelectorAll('[data-win]'), function (s) {
+        s.setAttribute('aria-pressed', s.dataset.win === win);
         s.className = 'seg' + (s.dataset.win === win ? ' on' : '');
       });
 

@@ -37,7 +37,7 @@ async page => {
       } finally {
         p.goto = orig;
         clearTimeout(watchdog);
-        p.els.pause.click();
+        if (p.no !== L.STEPS.length - 1) p.els.pause.click();
       }
     }
 
@@ -57,6 +57,7 @@ async page => {
         }
       });
       await playTo(318,319,speed,() => {});
+      check(!p.playing && p.timer === null && p.els.pause.disabled, 'end still playing');
       check(screen() && L.state.vga.lines[9] === 'Hello, world!', 'end at ' + speed);
     }
     await playTo(229,230,2,() => {});

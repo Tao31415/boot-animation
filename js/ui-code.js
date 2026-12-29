@@ -111,15 +111,27 @@
     host.scrollTop = 0;
   }
 
-  function resizeNote(note) {
+  function centerLine(code) {
+    var cur = code.querySelector('.row.cur');
+    if (!cur) return;
+    code.scrollTop += cur.getBoundingClientRect().top - code.getBoundingClientRect().top -
+      Math.max(0, (code.clientHeight - cur.offsetHeight) / 2);
+  }
+
+  function resizeNote(note, code) {
     var bar = document.getElementById('resize-note');
-    function setHeight(value) {
-      var max = note.parentNode.clientHeight - 145;
-      var h = Math.round(Math.max(105, Math.min(max, value)));
-      note.style.flexBasis = h + 'px';
-      bar.setAttribute('aria-valuenow', h);
+    function maxHeight() { return Math.max(105, note.parentNode.clientHeight - 145); }
+    function sync() {
+      bar.setAttribute('aria-valuenow', note.offsetHeight);
       bar.setAttribute('aria-valuemin', 105);
-      bar.setAttribute('aria-valuemax', max);
+      bar.setAttribute('aria-valuemax', maxHeight());
+      bar.setAttribute('aria-valuetext', note.offsetHeight + ' 像素');
+      centerLine(code);
+    }
+    function setHeight(value) {
+      note.style.flexBasis = value == null ? '' :
+        Math.round(Math.max(105, Math.min(maxHeight(), value))) + 'px';
+      sync();
     }
     bar.addEventListener('pointerdown', function (e) { bar.setPointerCapture(e.pointerId); });
     bar.addEventListener('pointermove', function (e) {
@@ -130,10 +142,13 @@
       e.preventDefault();
       setHeight(note.offsetHeight + (e.key === 'ArrowUp' ? 20 : -20));
     });
-    bar.addEventListener('dblclick', function () { note.style.flexBasis = ''; });
-    window.addEventListener('resize', function () {
-      if (note.style.flexBasis) setHeight(note.offsetHeight);
-    });
+    bar.addEventListener('dblclick', function () { setHeight(null); });
+    if (window.ResizeObserver) {
+      var observer = new ResizeObserver(sync);
+      observer.observe(note.parentNode);
+      observer.observe(note);
+    } else window.addEventListener('resize', sync);
+    sync();
   }
 
   L011.ui = L011.ui || {};
@@ -142,7 +157,7 @@
     mount: function (els) {
       this.el = els.code; this.noteEl = els.note;
       this.title = document.getElementById('source-title');
-      resizeNote(this.noteEl);
+      resizeNote(this.noteEl, this.el);
     },
     // 帧数量级只有几十到几百，整段重画比维护增量 DOM 更便宜也更不容易错。
     render: function (state, prev) {
@@ -163,11 +178,9 @@
       this.title.textContent = (state.review ? '回看 · ' : '') + src.file + '   L' + src.line +
         (src.endLine && src.endLine !== src.line ? '–' + src.endLine : '');
       if (!prev || prev.no !== state.no) noteOf(this.noteEl, state);
-      var cur = this.el.querySelector('.row.cur');
-      if (cur && (!prev || prev.no !== state.no)) {
+      if (!prev || prev.no !== state.no) {
         this.el.scrollLeft = 0;
-        this.el.scrollTop += cur.getBoundingClientRect().top - this.el.getBoundingClientRect().top -
-          Math.max(0, (this.el.clientHeight - cur.offsetHeight) / 2);
+        centerLine(this.el);
       }
     }
   };

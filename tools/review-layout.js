@@ -76,5 +76,25 @@ async page => {
   await page.mouse.move(rect.x+100, rect.y-60, {steps:4});
   await page.mouse.up();
   if (await page.locator('#note').evaluate(e => e.clientHeight) < before+45) throw new Error('drag note');
+  await page.setViewportSize({width:1280, height:720});
+  await page.evaluate(() => L011.player.goto(61));
+  const bar = page.locator('#resize-note');
+  const reader = () => page.evaluate(() => {
+    const q = s => document.querySelector(s);
+    const r = q('#code .cur').getBoundingClientRect(), c = q('#code').getBoundingClientRect();
+    const height = q('#note').offsetHeight, aria = +q('#resize-note').getAttribute('aria-valuenow');
+    return {height, aria, visible:r.top >= c.top - 1 && r.bottom <= c.bottom + 1};
+  });
+  await bar.dblclick();
+  const normal = await reader();
+  await bar.focus();
+  for (let i = 0; i < 14; i++) await page.keyboard.press('ArrowUp');
+  const enlarged = await reader();
+  await bar.dblclick();
+  const restored = await reader();
+  if (enlarged.height <= normal.height || normal.height !== restored.height ||
+      [normal,enlarged,restored].some(s => !s.visible || s.height !== s.aria)) {
+    throw new Error('source position after resize ' + JSON.stringify([normal,enlarged,restored]));
+  }
   return measures;
 }
